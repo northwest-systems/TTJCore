@@ -26,6 +26,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 struct ConnectionInfo {
     endpoint: String,
     token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings: Option<[u8; 32]>,
 }
 
 pub fn home() -> io::Result<PathBuf> {
@@ -130,10 +132,19 @@ fn failure(id: Value, message: &str) -> Value {
     json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":id,"error":{"code":-32001,"message":message}})
 }
 pub async fn serve(store: Arc<Store>, home: PathBuf) -> io::Result<()> {
+    serve_with_settings(store, home, None).await
+}
+
+pub(crate) async fn serve_with_settings(
+    store: Arc<Store>,
+    home: PathBuf,
+    settings: Option<[u8; 32]>,
+) -> io::Result<()> {
     prepare_home(&home)?;
     let info = ConnectionInfo {
         endpoint: endpoint(&home),
         token: uuid::Uuid::new_v4().to_string(),
+        settings,
     };
     #[cfg(unix)]
     if let Ok(metadata) = std::fs::symlink_metadata(&info.endpoint) {
@@ -235,8 +246,12 @@ async fn handle(
         }
     }
 }
-pub async fn call(home: &Path, mut request: Value) -> io::Result<Value> {
+pub async fn call(home: &Path, request: Value) -> io::Result<Value> {
     let info = read_info(home)?;
+    call_core(&info, request).await
+}
+
+async fn call_core(info: &ConnectionInfo, mut request: Value) -> io::Result<Value> {
     authenticate(&mut request, &info.token);
     let stream = Stream::connect(address(&info.endpoint)?)
         .await
@@ -258,6 +273,55 @@ pub async fn call(home: &Path, mut request: Value) -> io::Result<Value> {
     }
     serde_json::from_str(&line).map_err(|_| io::Error::other("Invalid Core response"))
 }
+
+pub(crate) async fn running_settings(home: &Path) -> Option<Option<[u8; 32]>> {
+    let info = read_info(home).ok()?;
+    let request =
+        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"rpc.discover","params":{}});
+    let response = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        call_core(&info, request),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    response.get("result").map(|_| info.settings)
+}
+
+pub async fn stop(home: &Path) -> io::Result<Value> {
+    use std::time::Duration;
+
+    let info = read_info(home)?;
+    let request =
+        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"core.stop","params":{}});
+    let response = call_core(&info, request).await?;
+    if response["result"]["stopping"] != true {
+        return Err(io::Error::other("Core refused the stop request"));
+    }
+
+    let address = address(&info.endpoint)?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if read_info(home).is_ok_and(|current| current.token != info.token) {
+            return Ok(response);
+        }
+        match tokio::time::timeout_at(deadline, Stream::connect(address.borrow())).await {
+            Ok(Err(error))
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) => return Ok(response),
+            Err(_) => break,
+            _ => {}
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Err(io::Error::other("Timed out waiting for Core to stop"))
+}
+
 pub async fn bridge(home: &Path) -> io::Result<()> {
     let info = read_info(home)?;
     let stream = Stream::connect(address(&info.endpoint)?)

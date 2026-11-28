@@ -1,7 +1,9 @@
+pub mod autostart;
 pub mod document;
 pub mod engine;
 pub mod entity;
 pub mod ipc;
+pub mod profile;
 pub mod progress;
 pub mod rpc;
 pub mod store;

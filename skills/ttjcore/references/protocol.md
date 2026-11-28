@@ -69,7 +69,7 @@ create入力の`id`は省略すると、7種それぞれの接頭辞（`pj-`・`
 | Job | objective, criteria | id, instructions |
 | Knowledge | content, basis。params.parentにProject ID | id, supersedes |
 
-Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照結果でもJobオブジェクト配列を返し、各Jobの`runs`にRunを内包します。Ticketのworker_id・session_idとJob列・計画は確定後に変更できません。別Sessionへの移行は旧Ticketを閉鎖し、refsに旧Ticketを参照する新Ticketを作成します。refsは規格の`ticket_id`と任意の`kind`・`note`を使い、開始条件として解釈しません。
+Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照結果でもJobオブジェクト配列を返し、各Jobの`runs`にRunを内包します。Ticket の担当と作業定義は確定後に固定します。Job 列への追加はレビュー差し戻し受領時の一括末尾追加に限ります。別 Session への移行は旧 Ticket を閉じ、`refs` に旧 Ticket の ID を指定した新 Ticket を作成します。再レビューには `rereview_of` を使います。
 
 | field | 型・扱い |
 |---|---|
@@ -78,7 +78,7 @@ Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照�
 | criteria | 空でないstring配列 |
 | exclusions | Ticketの除外事項を示すstring配列 |
 | depends | Ticket ID配列。循環は不可 |
-| handoff | Taskの揮発性単一オブジェクト。completed時に除去 |
+| handoffs | Task の揮発性の申し送り配列。完了時に除去。旧 handoff は1件として読み取る |
 | resume | string |
 | deadline | timezone付きRFC 3339 string |
 | worker_id, session_id | Ticketの固定担当を示すID |
@@ -110,7 +110,18 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 
 `knowledge.list`は`parent`（または`project`）にProject IDを指定して対象Projectの未削除Knowledge（`active`・`supersed`の両方）を`items`で返します。セッション開始・引き継ぎ時は通常`record.status`が`active`の項目を自発的に参照し、振り返りや再発調査では`supersed`も確認します。
 
-`ticket.snapshot`は対象Ticketの現在Job・最新Runとともに親Task（`task.record.handoff`を含む）を単一の読み取りtransactionで返します。該当Ticketを処理するときだけHandoffを参照する場合は`project.snapshot`全体ではなく`ticket.snapshot`または`task.get`を使います。
+`ticket.snapshot` は Ticket ID または Job ID を `id` に指定します。対象 Ticket、親 Task（`task.record.handoffs` を含む）、Job、Job の最新 Run を単一の読み取りトランザクションで返します。Ticket ID で取得すると現在 Job、Job ID で取得すると指定した Job が返ります。
+
+### レビューの依頼・受領・引き継ぎ
+
+各操作に Ticket の `id`、最新の `revision`、担当の `actor: [worker_id, session_id]`、`reason`、固有の `operation` を指定します。同じ操作を再送するときは同一の引数を使います。
+
+1. 最後に計画した Job が現在 Job になったら、`ticket.review_request` で依頼を記録します。Job と Ticket は `waiting` になります。
+2. `ticket.review_result` に確認した `evidence` と `outcome` を指定します。`approved` なら追加 Job なしで Ticket は終了します。`changes_requested` で範囲内の修正が必要な場合は `within_scope: true` と `jobs` 配列を一度に送ります。修正 Job は指定順に末尾へ追加されます。範囲内の修正がなければ `jobs` を省略できます。別の結果の受領は拒否されます。
+3. 修正 Job の完了を確認し、`ticket.review_handoff` に親 Task の最新 `task_revision` と `review` を指定します。`review` には `pr`、修正後の `commit`、`findings`（指摘ごとの `finding`、`response`、`verification`）、`next_check` を含めます。
+4. 同じ Task に別 Session の後続 Ticket を作成します。レビュー Job を一つ置き、`record.rereview_of` に前の Ticket ID を指定します。対応する Handoff を読み、最初の作業操作として `ticket.review_request` を実行します。Core はその1件にだけ `received_by_ticket_id` を記録します。
+
+これらのメソッドは TTJ の記録を更新します。PR やレビューサービスの操作は呼び出し元が行います。コマンド実行を伴わない修正・検証の Job は、担当 Session の `status.set` に `mode: "session"` を指定して Run なしで進められます。Job の完了には `criteria_met: true` と `result` が必要です。Ticket の処理終了後、Task の成果達成を Task の完了条件に照らして別途判定します。
 
 `dependencies`は、現在のTicketとtimelineの`depends`が参照するTicketのwrapper配列です。別Project・削除済みの参照先も含め、UIは`record.objective`を表示名に使えます。既存の`tasks`・`timeline`の構造は変わりません。
 
@@ -141,7 +152,7 @@ update・delete・status.set・Runの操作は直前のgetまたはsnapshotか�
 | record | updateできるfield |
 |---|---|
 | Project | name |
-| Task | objective, criteria, deadline, resume, handoff |
+| Task | objective, criteria, deadline, resume, handoffs（管理操作）, handoff（旧形式） |
 | Ticket | depends, refs, artifacts, resume |
 | Job | result, artifacts, resume |
 | Knowledge | status |
@@ -240,7 +251,7 @@ optionalのprojectで絞り込めます。cursor省略時は現在位置から�
 
 eventはcommit済みの履歴を参照します。同じoperationの再送では新しいeventを作りません。切断後は最後に受け取ったcursorから再接続します。クライアントはevents.waitまたはevents.subscribeで変更を監視し、必要に応じてsnapshotを更新します。
 
-eventの種類は`record.created`・`record.updated`・`record.deleted`・`status.changed`・`record.imported`・`run.wait_resolved`・`evidence.accepted`・`run.wait_changed`・`run.started`・`run.finished`・`run.progress_changed`・`execution.stop_requested`・`knowledge.superseded`です。eventは変更の概要なので、詳細はgetまたはsnapshotで取得します。Runへのexecution.stop_requestedを受けた場合は、run.getのconstraintsにあるstop_requestedを確認し、実行側で停止に対応してください。
+eventの種類は`record.created`・`record.updated`・`record.deleted`・`status.changed`・`record.imported`・`run.wait_resolved`・`evidence.accepted`・`run.wait_changed`・`run.started`・`run.finished`・`run.progress_changed`・`execution.stop_requested`・`knowledge.superseded`・`review.received`・`review.handoff_saved`・`review.handoff_received`です。eventは変更の概要なので、詳細はgetまたはsnapshotで取得します。Runへのexecution.stop_requestedを受けた場合は、run.getのconstraintsにあるstop_requestedを確認し、実行側で停止に対応してください。
 
 実行するagentはrun.start・run.finish・status.setで状態を記録します。CoreはCodex・Claude Codeのprocessを自動で検出・操作しません。
 

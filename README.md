@@ -111,7 +111,19 @@ ttjcore --home /path/to/profile call project.list
 ttjcore --home /path/to/profile stop
 ```
 
-任意のSQLite・PostgreSQLを使う場合は、Coreを起動する環境で`TTJCORE_DATABASE_URL`を設定します。SQLiteファイルの親ディレクトリ、PostgreSQLのDB・接続ユーザーは事前に用意してください。
+インストール先で管理する場合は、実行ファイルと同じディレクトリの `profiles/<name>` を `--profile <name>` で選べます。名前には小文字の英数字・ハイフン・アンダースコアを使えます。設定と SQLite を書き込める、自分のアカウント用のインストール先を使ってください。
+
+```text
+ttjcore --profile work ensure
+ttjcore --profile work call project.list
+ttjcore --profile work stop
+```
+
+プロファイル内の `config.json` がある場合は、その設定を Core の起動時に使います。`{}` で標準の `core.sqlite` を使えます。`sqlite_file` でプロファイル内の別のファイル名を指定でき、`management_actors` には管理主体の文字列配列を指定できます。PostgreSQL を使う場合は `sqlite_file` の代わりに `database_url` を指定し、プロファイルごとに接続する DB を用意してください。
+
+Windows では、`config.json` を保存したプロファイルを `ttjcore --profile work autostart register` で現在のユーザーのログオン時に起動するよう登録できます。`ttjcore --profile work autostart unregister` でそのプロファイルの登録を解除します。今動いている Core を終了する操作は `ttjcore --profile work stop` です。実行ファイルやプロファイルを移動する場合は、移動前に登録を解除し、移動先で登録し直してください。
+
+`config.json` がない場合は、従来どおり Core を起動する環境で `TTJCORE_DATABASE_URL` と `TTJCORE_MANAGEMENT_ACTORS` を指定できます。SQLiteファイルの親ディレクトリ、PostgreSQLのDB・接続ユーザーは事前に用意してください。
 
 PowerShell 7:
 
@@ -127,7 +139,7 @@ export TTJCORE_DATABASE_URL='postgresql://<role>:<password>@<host>:<port>/<datab
 ttjcore ensure
 ```
 
-passwordはURL encodeし、認証・TLS設定に応じた接続optionを指定します。接続情報をGitへ保存しないでください。すでに起動中のCoreは設定変更で切り替わりません。同じprofileのCoreをstopしてからensureしてください。initはschema作成、serveはforeground起動として引き続き使用でき、serveはCtrl+Cでも停止できます。
+passwordはURL encodeし、認証・TLS設定に応じた接続optionを指定します。接続情報をGitへ保存しないでください。稼働中の設定と起動時の設定に違いがあれば `ensure` がエラーを返します。変更を反映するには、選択したプロファイルを `stop` してから `ensure` してください。`init` は schema 作成、`serve` は foreground 起動に使えます。`serve` は Ctrl+C でも停止できます。
 
 管理操作には、起動時に`TTJCORE_MANAGEMENT_ACTORS`へ許可主体のJSON配列（例：`["operator"]`）を設定し、requestに`mode:"management"`と対応actorを明示します。既定では管理主体を許可しません。実行由来の更新は固定Worker/Sessionと現行Runに結び付けます。詳細は[protocol](skills/ttjcore/references/protocol.md)を参照してください。
 

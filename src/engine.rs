@@ -223,15 +223,40 @@ impl Engine {
     pub fn record_view(&self, row: &record::Model) -> Value {
         let mut value = view(row);
         value["record"] = self.record_body(row);
+        if row.kind == "task" && row.body["handoff"].is_object() {
+            value["record"]["handoffs"] = json!(Self::handoffs(&row.body).collect::<Vec<_>>());
+        }
         value
     }
+    fn handoffs(body: &Value) -> impl Iterator<Item = &Value> {
+        body["handoffs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(body.get("handoff").filter(|legacy| legacy.is_object()))
+    }
+    fn handoffs_mut(body: &mut Value) -> &mut Vec<Value> {
+        let fields = body.as_object_mut().unwrap();
+        let legacy = fields.remove("handoff").filter(Value::is_object);
+        let handoffs = fields
+            .entry("handoffs")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .unwrap();
+        handoffs.extend(legacy);
+        handoffs
+    }
     pub fn ticket_snapshot(&self, p: &Value) -> Result<Value> {
-        let ticket = self.get(&text(p, "id")?)?;
-        if ticket.kind != "ticket" {
-            return Err(invalid("id must identify a Ticket"));
-        }
+        let target = self.get(&text(p, "id")?)?;
+        let (ticket, job) = match target.kind.as_str() {
+            "ticket" => {
+                let job = self.current(&target)?;
+                (target, job)
+            }
+            "job" => (self.parent(&target)?, Some(target)),
+            _ => return Err(invalid("id must identify a Ticket or Job")),
+        };
         let task = self.parent(&ticket)?;
-        let job = self.current(&ticket)?;
         let run = job.as_ref().and_then(|job| {
             self.children(&job.id)
                 .into_iter()
@@ -419,19 +444,9 @@ impl Engine {
             .cloned()
             .ok_or_else(|| invalid("record is required"))?;
         let mut reserved = BTreeSet::new();
-        if kind == "ticket"
-            && let Some(jobs) = body.get("jobs").and_then(Value::as_array)
-        {
-            for job in jobs.iter().filter(|job| job.get("id").is_some()) {
-                if !reserved.insert(text(job, "id")?) {
-                    return Err(conflict());
-                }
-            }
-        }
         self.assign_id(kind, &mut body, &mut reserved)?;
         let display = Self::display(p.get("display"))?;
         let mut jobs = vec![];
-        let mut job_displays = vec![];
         let parent = match kind {
             "worker" => {
                 Self::allowed(&body, &["id", "name"])?;
@@ -463,6 +478,7 @@ impl Engine {
                             "deadline",
                             "resume",
                             "handoff",
+                            "handoffs",
                             "status",
                         ],
                     )?;
@@ -502,6 +518,7 @@ impl Engine {
                         "jobs",
                         "depends",
                         "refs",
+                        "rereview_of",
                         "artifacts",
                         "resume",
                         "status",
@@ -514,26 +531,9 @@ impl Engine {
                 self.check_session(&body)?;
                 jobs = match body.get("jobs") {
                     None => vec![],
-                    Some(value) => value
-                        .as_array()
-                        .cloned()
-                        .ok_or_else(|| invalid("jobs must be an array of Job objects"))?,
+                    Some(value) => self.prepare_jobs(value, &mut reserved)?,
                 };
-                for job in &mut jobs {
-                    if job.get("id").is_some() {
-                        reserved.remove(&text(job, "id")?);
-                    }
-                    self.assign_id("job", job, &mut reserved)?;
-                    let display = job.as_object_mut().unwrap().remove("display");
-                    job_displays.push(Self::display(display.as_ref())?);
-                    Self::allowed(
-                        job,
-                        &["id", "objective", "criteria", "instructions", "status"],
-                    )?;
-                    initial_status(job)?;
-                    Self::validate("job", job)?;
-                }
-                body["jobs"] = json!(jobs);
+                body["jobs"] = json!(jobs.iter().map(|(job, _)| job).collect::<Vec<_>>());
                 initial_status(&mut body)?;
                 Some(parent.id)
             }
@@ -544,15 +544,55 @@ impl Engine {
             body.as_object_mut().unwrap().remove("jobs");
         }
         let id = self.insert(kind, parent, body, display)?;
-        for (order, (job, display)) in jobs.into_iter().zip(job_displays).enumerate() {
-            let job_id = self.insert("job", Some(id.clone()), job, display)?;
-            let mut row = self.get(&job_id)?;
-            row.flags["order"] = json!(order);
-            self.save(row, "record.updated")?;
-        }
+        self.insert_jobs(&id, 0, jobs)?;
         self.check_cycles()?;
         self.reconcile()?;
         Ok(self.record_view(&self.get(&id)?))
+    }
+    fn prepare_jobs(
+        &self,
+        value: &Value,
+        reserved: &mut BTreeSet<String>,
+    ) -> Result<Vec<(Value, Value)>> {
+        let jobs = value
+            .as_array()
+            .cloned()
+            .ok_or_else(|| invalid("jobs must be an array of Job objects"))?;
+        for job in jobs.iter().filter(|job| job.get("id").is_some()) {
+            if !reserved.insert(text(job, "id")?) {
+                return Err(conflict());
+            }
+        }
+        jobs.into_iter()
+            .map(|mut job| {
+                if job.get("id").is_some() {
+                    reserved.remove(&text(&job, "id")?);
+                }
+                self.assign_id("job", &mut job, reserved)?;
+                let display = job.as_object_mut().unwrap().remove("display");
+                Self::allowed(
+                    &job,
+                    &["id", "objective", "criteria", "instructions", "status"],
+                )?;
+                initial_status(&mut job)?;
+                Self::validate("job", &job)?;
+                Ok((job, Self::display(display.as_ref())?))
+            })
+            .collect()
+    }
+    fn insert_jobs(
+        &mut self,
+        ticket_id: &str,
+        offset: usize,
+        jobs: Vec<(Value, Value)>,
+    ) -> Result<()> {
+        for (order, (job, display)) in jobs.into_iter().enumerate() {
+            let job_id = self.insert("job", Some(ticket_id.to_owned()), job, display)?;
+            let mut row = self.get(&job_id)?;
+            row.flags["order"] = json!(offset + order);
+            self.save(row, "record.updated")?;
+        }
+        Ok(())
     }
     fn check_session(&self, body: &Value) -> Result<()> {
         let worker = self.get(&text(body, "worker_id")?)?;
@@ -609,6 +649,171 @@ impl Engine {
             _ => Err(invalid("mode must be execution or management")),
         }
     }
+    fn review_ticket(&self, p: &Value) -> Result<record::Model> {
+        let ticket = self.expect(p)?;
+        if ticket.kind != "ticket" || p.get("run").is_some() {
+            return Err(invalid("Review requires a Ticket and its assigned Session"));
+        }
+        text(p, "operation")?;
+        self.authorize(&ticket)?;
+        Ok(ticket)
+    }
+    fn review_request(&mut self, p: &Value) -> Result<Value> {
+        let mut ticket = self.review_ticket(p)?;
+        if ticket.body.get("review").is_some() {
+            return Err(rule("Review was already requested for this Ticket"));
+        }
+        let jobs = self.jobs(&ticket)?;
+        let mut job = self
+            .current(&ticket)?
+            .filter(|job| jobs.last().is_some_and(|last| last.id == job.id))
+            .ok_or_else(|| rule("Review requires the final planned Job to be current"))?;
+        self.startable(&job)?;
+        if !matches!(ticket.body["status"].as_str(), Some("todo" | "doing"))
+            || !matches!(job.body["status"].as_str(), Some("todo" | "doing"))
+            || self
+                .descendants(&ticket.id)
+                .iter()
+                .any(|row| row.kind == "run" && row.active)
+        {
+            return Err(rule("Review requires available work without an active Run"));
+        }
+        let mut task = self.parent(&ticket)?;
+        if let Some(source) = ticket.body["rereview_of"].as_str() {
+            let previous = self.get(source)?;
+            let handoff = Self::handoffs_mut(&mut task.body)
+                .iter_mut()
+                .find(|handoff| {
+                    handoff["current_ticket_id"] == source
+                        && handoff["review"].is_object()
+                        && handoff["received_by_ticket_id"].is_null()
+                });
+            if ticket.started
+                || jobs.len() != 1
+                || previous.kind != "ticket"
+                || previous.parent != ticket.parent
+                || previous.body["session_id"] == ticket.body["session_id"]
+                || !self.review_corrected(&previous)?
+            {
+                return Err(rule(
+                    "Re-review must start a new Session's Ticket in the same Task using the previous review Handoff",
+                ));
+            }
+            let handoff = handoff.ok_or_else(|| {
+                rule("Re-review requires a pending Handoff for its source Ticket")
+            })?;
+            handoff["received_by_ticket_id"] = json!(ticket.id);
+            self.save(task, "review.handoff_received")?;
+        }
+        ticket.body["review"] = json!({"job_id":job.id});
+        self.mark_ticket_started(ticket.clone())?;
+        job.started = true;
+        job.flags["waiting"] = json!(true);
+        job.body["status"] = json!("waiting");
+        self.save(job, "status.changed")?;
+        self.reconcile()?;
+        Ok(self.record_view(&self.get(&ticket.id)?))
+    }
+    fn review_result(&mut self, p: &Value) -> Result<Value> {
+        let mut ticket = self.review_ticket(p)?;
+        if !ticket.body["review"].is_object() || !ticket.body["review"]["outcome"].is_null() {
+            return Err(rule("This Ticket has no pending review result"));
+        }
+        Self::task_allows_execution(&self.parent(&ticket)?)?;
+        let mut job = self.get(&text(&ticket.body["review"], "job_id")?)?;
+        if ticket.body["status"] != "waiting" || job.body["status"] != "waiting" {
+            return Err(rule(
+                "Review results require a waiting Ticket and review Job",
+            ));
+        }
+        self.ordered(&job)?;
+        let outcome = text(p, "outcome")?;
+        let evidence = text(p, "evidence")?;
+        let jobs = match outcome.as_str() {
+            "approved" if p.get("jobs").is_none() => vec![],
+            "changes_requested" if p.get("jobs").is_none() => vec![],
+            "changes_requested" => {
+                if p["within_scope"] != true {
+                    return Err(rule("Review corrections require within_scope=true"));
+                }
+                let jobs = self.prepare_jobs(&p["jobs"], &mut BTreeSet::new())?;
+                if jobs.is_empty() {
+                    return Err(invalid(
+                        "A review correction batch must contain at least one Job",
+                    ));
+                }
+                jobs
+            }
+            _ => return Err(invalid("Use approved without jobs, or changes_requested")),
+        };
+        let offset = self.jobs(&ticket)?.len();
+        self.insert_jobs(&ticket.id, offset, jobs)?;
+        ticket.body["review"]["outcome"] = json!(outcome);
+        self.save(ticket.clone(), "review.received")?;
+        job.flags["waiting"] = json!(false);
+        job.body["result"] = json!(evidence);
+        job.body["status"] = json!("completed");
+        self.save(job, "status.changed")?;
+        self.reconcile()?;
+        let updated = self.get(&ticket.id)?;
+        Self::validate("ticket", &self.record_body(&updated))?;
+        Ok(self.record_view(&updated))
+    }
+    fn review_handoff(&mut self, p: &Value) -> Result<Value> {
+        let ticket = self.review_ticket(p)?;
+        if !self.review_corrected(&ticket)? {
+            return Err(rule(
+                "Handoff requires verified completion of the review corrections",
+            ));
+        }
+        let mut task = self.parent(&ticket)?;
+        if terminal(&task.body) {
+            return Err(rule("A terminal Task cannot accept Handoff"));
+        }
+        if p["task_revision"].as_i64() != Some(task.revision) {
+            return Err(conflict());
+        }
+        let review = p
+            .get("review")
+            .filter(|review| review.is_object())
+            .ok_or_else(|| invalid("review Handoff is required"))?;
+        let handoff = json!({
+            "current_ticket_id":ticket.id, "worker_id":ticket.body["worker_id"],
+            "session_id":ticket.body["session_id"], "updated":self.now, "review":review
+        });
+        let handoffs = Self::handoffs_mut(&mut task.body);
+        if let Some(existing) = handoffs
+            .iter_mut()
+            .find(|item| item["current_ticket_id"] == ticket.id && item["review"].is_object())
+        {
+            if !existing["received_by_ticket_id"].is_null() {
+                return Err(rule("A received review Handoff cannot be replaced"));
+            }
+            *existing = handoff;
+        } else {
+            handoffs.push(handoff);
+        }
+        Self::validate("task", &task.body)?;
+        self.save(task.clone(), "review.handoff_saved")?;
+        Ok(self.record_view(&self.get(&task.id)?))
+    }
+    fn review_corrected(&self, ticket: &record::Model) -> Result<bool> {
+        if ticket.body["status"] != "completed"
+            || ticket.body["review"]["outcome"] != "changes_requested"
+        {
+            return Ok(false);
+        }
+        let jobs = self.jobs(ticket)?;
+        Ok(jobs
+            .iter()
+            .position(|job| ticket.body["review"]["job_id"] == job.id)
+            .is_some_and(|index| {
+                index + 1 < jobs.len()
+                    && jobs[index + 1..]
+                        .iter()
+                        .all(|job| job.body["status"] == "completed")
+            }))
+    }
     pub fn update(&mut self, kind: &str, p: &Value) -> Result<Value> {
         let mut row = self.expect(p)?;
         if row.kind != kind {
@@ -617,7 +822,14 @@ impl Engine {
         let patch = p.get("patch").ok_or_else(|| invalid("patch is required"))?;
         let allowed: &[&str] = match kind {
             "project" => &["name"],
-            "task" => &["objective", "criteria", "deadline", "resume", "handoff"],
+            "task" => &[
+                "objective",
+                "criteria",
+                "deadline",
+                "resume",
+                "handoff",
+                "handoffs",
+            ],
             "ticket" => &["depends", "refs", "artifacts", "resume"],
             "job" => &["result", "artifacts", "resume"],
             "worker" => &["name"],
@@ -644,6 +856,18 @@ impl Engine {
         if kind == "ticket" && patch.get("depends").is_some() && row.started {
             return Err(rule("Dependencies cannot change after execution starts"));
         }
+        if kind == "task"
+            && row.started
+            && ["objective", "criteria"].iter().any(|field| {
+                patch
+                    .get(field)
+                    .is_some_and(|value| *value != row.body[field])
+            })
+        {
+            return Err(rule(
+                "Task objective and criteria are fixed after work starts",
+            ));
+        }
         if kind == "knowledge"
             && patch.get("status").is_some()
             && !matches!(patch["status"].as_str(), Some("active" | "supersed"))
@@ -660,7 +884,7 @@ impl Engine {
             }
         }
         if (kind == "task"
-            && ["objective", "criteria", "deadline"]
+            && ["objective", "criteria", "deadline", "handoffs"]
                 .iter()
                 .any(|field| patch.get(field).is_some()))
             || (kind == "ticket" && patch.get("depends").is_some())
@@ -681,7 +905,11 @@ impl Engine {
                 row.body[key] = value.clone();
             }
         }
-        Self::validate(kind, &row.body)?;
+        if kind == "ticket" && row.body["review"].is_object() {
+            Self::validate(kind, &self.record_body(&row))?;
+        } else {
+            Self::validate(kind, &row.body)?;
+        }
         if kind == "task" && patch.get("handoff").is_some() && p["mode"] != "management" {
             let run = self.get(&text(p, "run")?)?;
             let job = self.parent(&run)?;
@@ -838,7 +1066,19 @@ impl Engine {
     }
     pub fn set_status(&mut self, p: &Value) -> Result<Value> {
         let row = self.expect(p)?;
-        self.authorize_change(p, &row)?;
+        if p["mode"] == "session" && row.kind == "job" && p.get("run").is_none() {
+            let ticket = self.parent(&row)?;
+            self.authorize(&ticket)?;
+            if self
+                .descendants(&ticket.id)
+                .iter()
+                .any(|row| row.kind == "run" && row.active)
+            {
+                return Err(rule("Use the active Run to change Job status"));
+            }
+        } else {
+            self.authorize_change(p, &row)?;
+        }
         self.set_status_inner(p)
     }
     fn set_status_inner(&mut self, p: &Value) -> Result<Value> {
@@ -848,6 +1088,27 @@ impl Engine {
         }
         let target = text(p, "status")?;
         let source = text(&row.body, "status")?;
+        if row.kind == "job" || row.kind == "ticket" {
+            let ticket = if row.kind == "job" {
+                self.parent(&row)?
+            } else {
+                row.clone()
+            };
+            if ticket.body.get("review").is_none()
+                && ticket.body["rereview_of"].is_string()
+                && target != "canceled"
+            {
+                return Err(rule("Request re-review as the first work operation"));
+            }
+            if row.kind == "job"
+                && ticket.body["review"]["job_id"] == row.id
+                && ticket.body["review"]["outcome"].is_null()
+            {
+                return Err(rule(
+                    "Use ticket.review_result to finish the pending review Job",
+                ));
+            }
+        }
         if matches!(target.as_str(), "todo" | "doing") {
             let ticket = match row.kind.as_str() {
                 "job" => Some(self.parent(&row)?),
@@ -896,6 +1157,17 @@ impl Engine {
         }
         match target.as_str() {
             "todo" | "doing" => {
+                if source == "todo" && target == "doing" && !row.started {
+                    match row.kind.as_str() {
+                        "job" => {
+                            self.startable(&row)?;
+                            self.mark_ticket_started(self.parent(&row)?)?;
+                        }
+                        "ticket" => self.mark_ticket_started(row.clone())?,
+                        _ => {}
+                    }
+                    row.started = true;
+                }
                 if (target == "todo") == row.started {
                     return Err(rule("Use doing for started work, todo for unstarted work"));
                 }
@@ -983,6 +1255,7 @@ impl Engine {
                             .filter(|r| r.kind == "ticket")
                             .collect();
                         row.body.as_object_mut().unwrap().remove("handoff");
+                        row.body.as_object_mut().unwrap().remove("handoffs");
                         if tickets.is_empty() || tickets.iter().any(|t| !terminal(&t.body)) {
                             return Err(rule("Task requires at least one Ticket, all terminal"));
                         }
@@ -1074,13 +1347,29 @@ impl Engine {
         }
         Ok(())
     }
+    fn mark_ticket_started(&mut self, mut ticket: record::Model) -> Result<()> {
+        ticket.started = true;
+        if ticket.body["status"] == "todo" {
+            ticket.body["status"] = json!("doing");
+        }
+        self.save(ticket.clone(), "status.changed")?;
+        let mut task = self.parent(&ticket)?;
+        task.started = true;
+        if task.body["status"] == "todo" {
+            task.body["status"] = json!("doing");
+        }
+        self.save(task, "status.changed")
+    }
     pub fn start_run(&mut self, p: &Value) -> Result<Value> {
         let mut job = self.get(&text(p, "job")?)?;
         if job.kind != "job" || p["revision"].as_i64() != Some(job.revision) {
             return Err(conflict());
         }
         self.startable(&job)?;
-        let mut ticket = self.parent(&job)?;
+        let ticket = self.parent(&job)?;
+        if ticket.body.get("review").is_none() && ticket.body["rereview_of"].is_string() {
+            return Err(rule("Request re-review as the first work operation"));
+        }
         if !matches!(job.body["status"].as_str(), Some("todo" | "doing"))
             || !matches!(ticket.body["status"].as_str(), Some("todo" | "doing"))
         {
@@ -1115,17 +1404,7 @@ impl Engine {
         job.started = true;
         job.body["status"] = json!("doing");
         self.save(job.clone(), "status.changed")?;
-        ticket.started = true;
-        ticket.body["status"] = json!("doing");
-        self.save(ticket.clone(), "status.changed")?;
-        let mut task = self.parent(&ticket)?;
-        if !task.started || task.body["status"] == "todo" {
-            task.started = true;
-            if task.body["status"] == "todo" {
-                task.body["status"] = json!("doing");
-            }
-            self.save(task, "status.changed")?;
-        }
+        self.mark_ticket_started(ticket)?;
         let mut run_id = json!({});
         if let Some(id) = p.get("id") {
             run_id["id"] = id.clone();
@@ -1432,7 +1711,17 @@ impl Engine {
         row: &record::Model,
         included: &BTreeSet<String>,
     ) -> Result<(bool, bool, bool)> {
-        let started = matches!(row.body["status"].as_str(), Some("doing" | "completed"))
+        let recorded_review = match row.kind.as_str() {
+            "task" => self
+                .children(&row.id)
+                .iter()
+                .any(|ticket| included.contains(&ticket.id) && ticket.body["review"].is_object()),
+            "ticket" => row.body["review"].is_object(),
+            "job" => self.parent(row)?.body["review"]["job_id"] == row.id,
+            _ => false,
+        };
+        let started = recorded_review
+            || matches!(row.body["status"].as_str(), Some("doing" | "completed"))
             || self
                 .descendants(&row.id)
                 .iter()
@@ -1778,6 +2067,9 @@ impl Engine {
                 self.import(p)
             }
             "job.accept_evidence" => self.accept_evidence(p),
+            "ticket.review_request" => self.review_request(p),
+            "ticket.review_result" => self.review_result(p),
+            "ticket.review_handoff" => self.review_handoff(p),
             "task.purge" => self.purge_task(p),
             "status.set" => self.set_status(p),
             "run.start" => self.start_run(p),

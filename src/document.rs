@@ -187,6 +187,8 @@ pub struct Task {
     pub resume: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<Handoff>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoffs: Vec<Handoff>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -207,6 +209,10 @@ pub struct Handoff {
     pub blockers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewHandoff>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_by_ticket_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated: Option<String>,
 }
@@ -234,6 +240,38 @@ pub struct Ticket {
     pub resume: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<Job>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<TicketReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rereview_of: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketReview {
+    pub job_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<ReviewOutcome>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOutcome {
+    Approved,
+    ChangesRequested,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewHandoff {
+    pub pr: String,
+    pub commit: String,
+    pub findings: Vec<ReviewFinding>,
+    pub next_check: String,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewFinding {
+    pub finding: String,
+    pub response: String,
+    pub verification: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -339,11 +377,17 @@ impl Task {
         status(&self.status)?;
         optional_datetime("deadline", &self.deadline)?;
         optional_text("resume", &self.resume)?;
-        if let Some(handoff) = &self.handoff {
+        let mut review_sources = BTreeSet::new();
+        for handoff in self.handoff.iter().chain(&self.handoffs) {
             if self.status == "completed" {
                 return Err(rule("A completed Task must not keep its volatile handoff"));
             }
             handoff.check()?;
+            if handoff.review.is_some() && !review_sources.insert(&handoff.current_ticket_id) {
+                return Err(rule(
+                    "A Task may have only one review Handoff per source Ticket",
+                ));
+            }
         }
         Ok(())
     }
@@ -356,6 +400,11 @@ impl Handoff {
                 "handoff.current_ticket_id",
                 &self.current_ticket_id,
             ),
+            (
+                "ticket",
+                "handoff.received_by_ticket_id",
+                &self.received_by_ticket_id,
+            ),
             ("worker", "handoff.worker_id", &self.worker_id),
             ("session", "handoff.session_id", &self.session_id),
             ("job", "handoff.current_job_id", &self.current_job_id),
@@ -366,6 +415,19 @@ impl Handoff {
         }
         texts("handoff.blockers", &self.blockers, false)?;
         texts("handoff.notes", &self.notes, false)?;
+        if let Some(review) = &self.review {
+            if self.current_ticket_id.is_none() || review.findings.is_empty() {
+                return Err(fail("Review Handoff requires a source Ticket and findings"));
+            }
+            non_empty("review.pr", &review.pr)?;
+            non_empty("review.commit", &review.commit)?;
+            non_empty("review.next_check", &review.next_check)?;
+            for finding in &review.findings {
+                non_empty("finding", &finding.finding)?;
+                non_empty("response", &finding.response)?;
+                non_empty("verification", &finding.verification)?;
+            }
+        }
         optional_datetime("handoff.updated", &self.updated)
     }
 }
@@ -396,6 +458,12 @@ impl Ticket {
         if self.status == "canceled" && self.cancel_reason.is_none() {
             return Err(rule("A canceled Ticket requires cancel_reason"));
         }
+        if let Some(previous) = &self.rereview_of {
+            id_field("ticket", "rereview_of", previous)?;
+            if *previous == self.id {
+                return Err(rule("Re-review must reference a previous Ticket"));
+            }
+        }
         let mut open = 0;
         for job in &self.jobs {
             if matches!(self.status.as_str(), "completed" | "canceled")
@@ -408,6 +476,39 @@ impl Ticket {
         }
         if open > 1 {
             return Err(rule("A Ticket may have at most one open Run"));
+        }
+        if let Some(review) = &self.review {
+            let (index, job) = self
+                .jobs
+                .iter()
+                .enumerate()
+                .find(|(_, job)| job.id == review.job_id)
+                .ok_or_else(|| rule("Review must identify a Job in its Ticket"))?;
+            use ReviewOutcome::{Approved, ChangesRequested};
+            let jobs_follow = index + 1 < self.jobs.len();
+            let valid = match review.outcome {
+                Some(Approved) => {
+                    !jobs_follow && self.status == "completed" && job.status == "completed"
+                }
+                Some(ChangesRequested) => {
+                    job.status == "completed"
+                        && (jobs_follow || matches!(self.status.as_str(), "completed" | "canceled"))
+                }
+                None => {
+                    !jobs_follow
+                        && open == 0
+                        && ((matches!(self.status.as_str(), "waiting" | "paused" | "blocked")
+                            && job.status == "waiting")
+                            || (self.status == "canceled" && job.status == "canceled"))
+                }
+            };
+            if !valid
+                || self.jobs[..index]
+                    .iter()
+                    .any(|job| !matches!(job.status.as_str(), "completed" | "canceled"))
+            {
+                return Err(rule("Invalid review state or Job order"));
+            }
         }
         Ok(())
     }

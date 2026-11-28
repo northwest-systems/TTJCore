@@ -166,7 +166,7 @@ async fn files_and_store_round_trip_formal_records_after_handoff_loss_and_restar
 }
 
 #[tokio::test]
-async fn handoff_is_single_volatile_slot_and_job_result_is_independent() {
+async fn handoffs_are_volatile_and_job_result_is_independent() {
     let db = connect("sqlite::memory:", true).await.unwrap();
     seed(&db).await;
     start(&db, JOB, RUN).await.unwrap();
@@ -211,6 +211,16 @@ async fn handoff_is_single_volatile_slot_and_job_result_is_independent() {
     let job = get(&db, "job", JOB).await;
     assert_eq!(job["record"]["status"], "completed");
     assert_eq!(job["record"]["result"], "changes_requested");
+    let task = get(&db, "task", TASK).await;
+    change(
+        &db,
+        "task.update",
+        json!({"id":TASK,"revision":task["revision"],"patch":{"handoffs":[{"context":"Review notes"}]}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(&db, "task", TASK).await["record"]["handoffs"]
+        .as_array().unwrap().len(), 2);
     state(
         &db,
         "task",
@@ -222,6 +232,7 @@ async fn handoff_is_single_volatile_slot_and_job_result_is_independent() {
     .unwrap();
     let task = get(&db, "task", TASK).await;
     assert!(task["record"].get("handoff").is_none());
+    assert!(task["record"].get("handoffs").is_none());
     assert!(task["record"].get("result").is_none());
     assert!(task["record"].get("project").is_none());
     assert!(task["record"].get("tickets").is_none());

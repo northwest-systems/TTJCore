@@ -186,6 +186,73 @@ fn ensure_initializes_once_and_survives_the_launching_cli() {
 }
 
 #[test]
+fn installed_profiles_keep_their_own_settings_and_core_lifecycle() {
+    #[cfg(unix)]
+    let temp_root = PathBuf::from("/tmp");
+    #[cfg(windows)]
+    let temp_root = std::env::temp_dir();
+    let install = Profile(temp_root.join(format!("ttj install #% {}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&install.0).unwrap();
+    let source = PathBuf::from(env!("CARGO_BIN_EXE_ttjcore"));
+    let exe = install.0.join(source.file_name().unwrap());
+    std::fs::copy(source, &exe).unwrap();
+    let first = Profile(install.0.join("profiles").join("first"));
+    let second = Profile(install.0.join("profiles").join("second"));
+    for profile in [&first, &second] {
+        std::fs::create_dir_all(&profile.0).unwrap();
+        std::fs::write(profile.0.join("config.json"), "{}").unwrap();
+    }
+    let run = |profile: &str, args: &[&str]| {
+        Command::new(&exe)
+            .args(["--profile", profile])
+            .args(args)
+            .env("TTJCORE_HOME", install.0.join("unused"))
+            .env("TTJCORE_DATABASE_URL", "unused-invalid-url")
+            .env("TTJCORE_MANAGEMENT_ACTORS", "unused-invalid-actors")
+            .output()
+            .unwrap()
+    };
+    let success = |profile: &str, args: &[&str]| {
+        let result = run(profile, args);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        result
+    };
+    success("first", &["ensure", "--saved"]);
+    success("second", &["ensure", "--saved"]);
+    success("first", &["call", "project.create", "--params",
+        r#"{"actor":["operator"],"reason":"Profile isolation","record":{"name":"Only in first"}}"#]);
+    let count = |profile| {
+        let output = success(profile, &["call", "project.list"]);
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"]["items"]
+            .as_array().unwrap().len()
+    };
+    assert_eq!((count("first"), count("second")), (1, 0));
+    assert!(first.0.join("core.sqlite").is_file());
+    assert!(second.0.join("core.sqlite").is_file());
+    assert!(!install.0.join("unused").exists());
+
+    let config = first.0.join("config.json");
+    std::fs::write(&config, r#"{"sqlite_file":"next %.sqlite"}"#).unwrap();
+    let mismatch = run("first", &["ensure"]);
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("uses different"));
+    assert!(!first.0.join("next %.sqlite").exists());
+    assert_eq!(count("first"), 1);
+    std::fs::write(&config, "invalid").unwrap();
+    success("first", &["stop"]);
+    assert!(!run("first", &["call", "project.list"]).status.success());
+    assert_eq!(count("second"), 0);
+    assert!(!run("first", &["ensure"]).status.success());
+    std::fs::write(&config, r#"{"sqlite_file":"next %.sqlite"}"#).unwrap();
+    let restarted = success("first", &["ensure"]);
+    assert!(restarted.stderr.is_empty());
+    assert_eq!(count("first"), 0);
+    assert!(first.0.join("next %.sqlite").is_file());
+    success("first", &["stop"]);
+    success("second", &["stop"]);
+}
+
+#[test]
 fn cli_imports_and_exports_combined_and_split_ttj_files() {
     #[cfg(unix)]
     let temp_root = PathBuf::from("/tmp");

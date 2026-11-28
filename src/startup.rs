@@ -1,5 +1,8 @@
-use crate::{PROTOCOL, ipc, store::Store};
-use serde_json::json;
+use crate::{
+    ipc,
+    profile::{self, Settings},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     io,
     path::Path,
@@ -7,27 +10,15 @@ use std::{
     time::Duration,
 };
 
-pub fn database_url(home: &Path) -> String {
-    std::env::var("TTJCORE_DATABASE_URL").unwrap_or_else(|_| {
-        format!(
-            "sqlite://{}?mode=rwc",
-            home.join("core.sqlite")
-                .to_string_lossy()
-                .replace('\\', "/")
-        )
-    })
-}
-
-async fn ready(home: &Path) -> bool {
-    tokio::time::timeout(
-        Duration::from_millis(500),
-        ipc::call(
-            home,
-            json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"rpc.discover","params":{}}),
-        ),
-    )
-    .await
-    .is_ok_and(|result| result.is_ok_and(|response| response.get("result").is_some()))
+async fn ready(home: &Path, expected: [u8; 32], saved: bool) -> io::Result<bool> {
+    match ipc::running_settings(home).await {
+        None => Ok(false),
+        Some(Some(active)) if active == expected => Ok(true),
+        Some(None) if !saved => Ok(true),
+        Some(_) => Err(io::Error::other(
+            "The running Core uses different or unknown settings; stop it before running ensure",
+        )),
+    }
 }
 
 struct StartupLock(std::path::PathBuf);
@@ -63,8 +54,17 @@ fn uninherit_launcher_stdio() -> io::Result<()> {
 
 /// Starts the shared service only when this profile has no running Core.
 pub async fn ensure(home: &Path) -> io::Result<()> {
+    ensure_profile(home, false).await
+}
+
+pub async fn ensure_profile(home: &Path, require_saved: bool) -> io::Result<()> {
     ipc::prepare_home(home)?;
-    if ready(home).await {
+    let home = profile::absolute(home)?;
+    let home = home.as_path();
+    let settings = Settings::read(home, require_saved)?;
+    let expected = settings.fingerprint();
+    let saved = settings.saved;
+    if ready(home, expected, saved).await? {
         return Ok(());
     }
     let lock_path = home.join("startup.lock");
@@ -80,7 +80,7 @@ pub async fn ensure(home: &Path) -> io::Result<()> {
                 break;
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                if ready(home).await {
+                if ready(home, expected, saved).await? {
                     return Ok(());
                 }
                 if std::fs::metadata(&lock_path)
@@ -97,20 +97,19 @@ pub async fn ensure(home: &Path) -> io::Result<()> {
         }
     }
     let _guard = guard.ok_or_else(|| io::Error::other("Core startup is busy; try again"))?;
-    if ready(home).await {
+    if ready(home, expected, saved).await? {
         return Ok(());
     }
-    Store::connect(&database_url(home), true)
-        .await
-        .map_err(|_| {
-            io::Error::other("Cannot initialize Core database; check database settings")
-        })?;
+    settings.connect(true).await.map_err(|_| {
+        io::Error::other("Cannot initialize Core database; check database settings")
+    })?;
     let mut command = Command::new(std::env::current_exe()?);
+    command.arg("--home").arg(home).arg("serve");
+    if require_saved {
+        command.arg("--saved");
+    }
     command
-        .arg("--home")
-        .arg(home)
-        .arg("serve")
-        .env("TTJCORE_DATABASE_URL", database_url(home))
+        .env("TTJCORE_STARTUP_FINGERPRINT", STANDARD.encode(expected))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -127,7 +126,7 @@ pub async fn ensure(home: &Path) -> io::Result<()> {
     }
     let mut child = command.spawn()?;
     for _ in 0..100 {
-        if ready(home).await {
+        if ready(home, expected, saved).await? {
             return Ok(());
         }
         if child.try_wait()?.is_some() {
@@ -138,4 +137,30 @@ pub async fn ensure(home: &Path) -> io::Result<()> {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     Err(io::Error::other("Core startup timed out"))
+}
+
+pub async fn run_foreground(home: &Path, initialize: bool, require_saved: bool) -> io::Result<()> {
+    ipc::prepare_home(home)?;
+    let home = profile::absolute(home)?;
+    let settings = Settings::read(&home, require_saved)?;
+    let fingerprint = settings.fingerprint();
+    if !initialize
+        && let Some(expected) = std::env::var_os("TTJCORE_STARTUP_FINGERPRINT")
+        && expected != STANDARD.encode(fingerprint).as_str()
+    {
+        return Err(io::Error::other(
+            "Core settings changed during startup; retry ensure",
+        ));
+    }
+    if !initialize && ipc::running_settings(&home).await.is_some() {
+        return Err(io::Error::other("Core is already running for this profile"));
+    }
+    let store = settings
+        .connect(initialize)
+        .await
+        .map_err(|error| io::Error::other(error.message))?;
+    if initialize {
+        return Ok(());
+    }
+    ipc::serve_with_settings(std::sync::Arc::new(store), home, Some(fingerprint)).await
 }

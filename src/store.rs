@@ -22,6 +22,20 @@ pub struct Store {
 }
 impl Store {
     pub async fn connect(url: &str, initialize: bool) -> Result<Self> {
+        let actors = match std::env::var("TTJCORE_MANAGEMENT_ACTORS") {
+            Ok(value) => serde_json::from_str(&value)
+                .map_err(|_| invalid("TTJCORE_MANAGEMENT_ACTORS must be a JSON string array"))?,
+            Err(std::env::VarError::NotPresent) => vec![],
+            Err(_) => return Err(invalid("Invalid TTJCORE_MANAGEMENT_ACTORS")),
+        };
+        Self::connect_with_actors(url, initialize, actors).await
+    }
+
+    pub(crate) async fn connect_with_actors(
+        url: &str,
+        initialize: bool,
+        actors: Vec<String>,
+    ) -> Result<Self> {
         if !url.starts_with("sqlite:")
             && !url.starts_with("postgres://")
             && !url.starts_with("postgresql://")
@@ -59,12 +73,6 @@ impl Store {
             return Err(rule("Unsupported database protocol"));
         }
         let (changes, _) = tokio::sync::broadcast::channel(64);
-        let actors: Vec<String> = match std::env::var("TTJCORE_MANAGEMENT_ACTORS") {
-            Ok(value) => serde_json::from_str(&value)
-                .map_err(|_| invalid("TTJCORE_MANAGEMENT_ACTORS must be a JSON string array"))?,
-            Err(std::env::VarError::NotPresent) => vec![],
-            Err(_) => return Err(invalid("Invalid TTJCORE_MANAGEMENT_ACTORS")),
-        };
         Self {
             db,
             changes,
@@ -422,6 +430,9 @@ fn is_mutation(method: &str) -> bool {
             | "run.wait"
             | "run.progress"
             | "job.accept_evidence"
+            | "ticket.review_request"
+            | "ticket.review_result"
+            | "ticket.review_handoff"
     ) {
         return true;
     }
@@ -644,11 +655,14 @@ pub fn discover() -> Value {
     }
     methods.extend([
         json!({"name":"job.accept_evidence","mutates":true,"required":["actor","reason","id","revision","evidence_run","run_revision","evidence","status"]}),
+        json!({"name":"ticket.review_request","mutates":true,"required":["actor","reason","operation","id","revision"]}),
+        json!({"name":"ticket.review_result","mutates":true,"required":["actor","reason","operation","id","revision","outcome","evidence"],"optional":["jobs","within_scope"]}),
+        json!({"name":"ticket.review_handoff","mutates":true,"required":["actor","reason","operation","id","revision","task_revision","review"]}),
         json!({"name":"document.export","mutates":false,"required":[],"optional":["project","tickets"]}),
         json!({"name":"document.import","mutates":true,"required":["actor","reason","documents"]}),
         json!({"name":"run.wait","mutates":true,"required":["actor","reason","id","revision","wait"]}),
         json!({"name":"run.progress","mutates":true,"required":["actor","reason","id","revision"],"optional":["percent","message"],"description":"Report current Run telemetry; percent or message is required, null clears a field"}),
-        json!({"name":"ticket.snapshot","mutates":false,"required":["id"],"description":"Read the parent Task, current Job and latest Run with progress and cursor atomically"}),
+        json!({"name":"ticket.snapshot","mutates":false,"required":["id"],"description":"Read by Ticket or Job ID with parent Task, Job, latest Run and cursor atomically"}),
         json!({"name":"task.purge","mutates":true,"required":["actor","id","revision"],
             "description":"Physically remove a terminal Task and all descendants; retain summary history and Knowledge; reject external Ticket references"}),
         json!({"name":"core.stop","mutates":false,"required":[],"transport":"IPC service control"}),
@@ -664,10 +678,10 @@ pub fn discover() -> Value {
     json!({"methods":methods,
         "record_fields":{
             "project":{"required":["name"]},
-            "task":{"required":["objective","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoff","status"]},
+            "task":{"required":["objective","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status"]},
             "worker":{"required":["name"]},
             "session":{"required":["worker_id"],"optional":["started","ended"]},
-            "ticket":{"required":["task_id","worker_id","session_id","objective"],"optional":["jobs","exclusions","depends","refs","artifacts","resume","status"],
+            "ticket":{"required":["task_id","worker_id","session_id","objective"],"optional":["jobs","exclusions","depends","refs","rereview_of","artifacts","resume","status"],
                 "jobs":"Array of complete Job objects; IDs and order are fixed atomically"},
             "job":{"required":["objective","criteria"],"optional":["instructions","status"]},
             "knowledge":{"required":["content","basis"],"parent":"Project ID in params.parent","optional":["supersedes"]}
@@ -676,13 +690,13 @@ pub fn discover() -> Value {
             "criteria":"Non-empty array of non-empty strings",
             "actor":"Management actor identifiers, or [worker_id, session_id] for Run execution",
             "depends":"Array of Ticket IDs",
-            "handoff":"Single volatile Task Handoff object",
+            "handoffs":"Volatile Task Handoff array; legacy handoff object remains readable",
             "deadline":"Timezone-qualified RFC 3339 datetime",
             "id":"<pj|tsk|tkt|job|run|wkr|ssn>-<6 or 8 alphanumerics>-<positive increment without leading zeros>; generated when omitted. Knowledge IDs are separate.",
             "revision":"Integer returned by the latest read"
         },
         "editable_fields":{
-            "project":["name"],"task":["objective","criteria","deadline","resume","handoff"],
+            "project":["name"],"task":["objective","criteria","deadline","resume","handoffs","handoff"],
             "ticket":["depends","refs","artifacts","resume"],
             "job":["result","artifacts","resume"],"knowledge":["status"],"worker":["name"],"session":["ended"]
         },
@@ -690,7 +704,7 @@ pub fn discover() -> Value {
             "fields":{"summary":"Short string for cards","icon":"User-defined icon key"},
             "write":"Optional display object on create/update; inline Job definitions may include display"},
         "mutation_options":{
-        "mode":"execution (default, requires current run) or management (requires an externally configured management principal)",
+        "mode":"execution (requires current Run), management (requires a configured principal), or session (Job status without an active Run)",
         "operation":"Caller-generated unique id for safe retries; generated when omitted",
         "revision":"Revision returned by the latest read; required for updates/deletes",
         "criteria_met":"Required true, with result evidence, for Task/Job completion",

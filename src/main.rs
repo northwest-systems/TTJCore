@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
-use std::sync::Arc;
-use ttjcore::{PROTOCOL, ipc, store::Store};
+use ttjcore::{PROTOCOL, autostart, ipc, profile, startup};
 const HELP: &str = "TTJCore: TTJ 1.1.0 local CLI and shared IPC service
 Usage:
-  ttjcore [--home PROFILE] ensure
+  ttjcore [--profile NAME | --home DIR] ensure
+  ttjcore [--profile NAME | --home DIR] autostart register|unregister
   ttjcore init
   ttjcore serve
   ttjcore stop
@@ -14,7 +14,9 @@ Usage:
   ttjcore export PROJECT (--file FILE | --directory DIR)
   ttjcore import --file FILE [--file FILE ...] --actor JSON --reason TEXT [--operation ID]
 Environment:
-  TTJCORE_DATABASE_URL selects SQLite (default) or PostgreSQL for ensure/init/serve.
+  --profile NAME selects profiles/NAME next to the executable.
+  config.json in the profile configures the DB and management actors.
+  TTJCORE_DATABASE_URL selects SQLite (default) or PostgreSQL without config.json.
   TTJCORE_MANAGEMENT_ACTORS grants named management principals (JSON string array; default none).
   TTJCORE_HOME selects the local Core profile for every command.
 serve owns the DB; call and rpc connect to the running Core without TCP.
@@ -30,24 +32,30 @@ async fn main() {
 }
 async fn run() -> std::result::Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let home = if args.first().is_some_and(|arg| arg == "--home") {
+    let home = if args.first().is_some_and(|arg| matches!(arg.as_str(), "--home" | "--profile")) {
         if args.len() < 3 {
-            return Err("--home requires a profile directory and command".into());
+            return Err("A profile selector requires a value and command".into());
         }
-        let home = std::path::PathBuf::from(args.remove(1));
-        args.remove(0);
-        home
+        let value = args.remove(1);
+        if args.remove(0) == "--profile" {
+            profile::installed(&value).map_err(|error| error.to_string())?
+        } else {
+            std::path::PathBuf::from(value)
+        }
     } else {
         ipc::home().map_err(|_| "Cannot locate Core profile")?
     };
-    if args.first().is_some_and(|arg| arg == "ensure") {
-        ttjcore::startup::ensure(&home)
+    let command = args.first().map(String::as_str).unwrap_or("--help");
+    if command == "ensure" {
+        if args.len() > 1 && args[1..] != ["--saved"] {
+            return Err("Use ensure [--saved]".into());
+        }
+        startup::ensure_profile(&home, args.len() == 2)
             .await
             .map_err(|error| error.to_string())?;
         println!("{}", json!({"protocol":PROTOCOL,"ready":true}));
         return Ok(());
     }
-    let command = args.first().map(String::as_str).unwrap_or("--help");
     if matches!(command, "--help" | "-h" | "help") {
         print!("{HELP}");
         return Ok(());
@@ -64,32 +72,34 @@ async fn run() -> std::result::Result<(), String> {
         return Ok(());
     }
     if matches!(command, "init" | "serve") {
-        ipc::prepare_home(&home).map_err(|_| "Cannot prepare Core profile")?;
-        let url = ttjcore::startup::database_url(&home);
-        let store = Store::connect(&url, command == "init")
+        if args.len() > 1 && (command != "serve" || args[1..] != ["--saved"]) {
+            return Err("Use init or serve [--saved]".into());
+        }
+        startup::run_foreground(&home, command == "init", args.len() == 2)
             .await
-            .map_err(|e| e.message)?;
+            .map_err(|error| error.to_string())?;
         if command == "init" {
             println!("{}", json!({"protocol":PROTOCOL,"initialized":true}));
             return Ok(());
         }
-        return ipc::serve(Arc::new(store), home.clone())
-            .await
-            .map_err(|_| {
-                "Cannot start local Core IPC; check the profile and existing server".into()
-            });
+        return Ok(());
     }
     if command == "stop" {
-        let response = ipc::call(
-            &home,
-            json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"core.stop","params":{}}),
-        )
-        .await
-        .map_err(|_| "Cannot stop Core; check the selected profile")?;
-        if response.get("error").is_some() {
-            return Err("Core refused the stop request".into());
+        if args.len() != 1 {
+            return Err("Use stop with the selected profile".into());
         }
+        let response = ipc::stop(&home).await.map_err(|error| error.to_string())?;
         println!("{response}");
+        return Ok(());
+    }
+    if command == "autostart" {
+        let register = match &args[1..] {
+            [action] if action == "register" => true,
+            [action] if action == "unregister" => false,
+            _ => return Err("Use autostart register|unregister".into()),
+        };
+        autostart::update(&home, register).map_err(|error| error.to_string())?;
+        println!("{}", json!({"protocol":PROTOCOL,"registered":register}));
         return Ok(());
     }
     if command == "rpc" {
