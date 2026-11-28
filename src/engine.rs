@@ -248,6 +248,7 @@ impl Engine {
     }
     pub fn ticket_snapshot(&self, p: &Value) -> Result<Value> {
         let target = self.get(&text(p, "id")?)?;
+        let job_scope = target.kind == "job";
         let (ticket, job) = match target.kind.as_str() {
             "ticket" => {
                 let job = self.current(&target)?;
@@ -263,11 +264,51 @@ impl Engine {
                 .filter(|row| row.kind == "run" && !row.deleted)
                 .max_by_key(|row| row.flags["order"].as_u64().unwrap_or(0))
         });
-        Ok(
-            json!({"project_id":self.project(&ticket)?,"task":self.record_view(&task),
+        let job_id = job
+            .as_ref()
+            .filter(|_| job_scope)
+            .map(|job| job.id.as_str());
+        let relevant = |handoff: &Value| {
+            let context_ticket = handoff["current_ticket_id"].as_str();
+            let context_job = handoff["current_job_id"].as_str();
+            let recipient = handoff["received_by_ticket_id"].as_str();
+            if handoff["review"].is_object()
+                && (recipient == Some(ticket.id.as_str())
+                    || (recipient.is_none()
+                        && context_ticket.is_some()
+                        && context_ticket == ticket.body["rereview_of"].as_str()))
+            {
+                return true;
+            }
+            let belongs_to_ticket = match context_ticket {
+                Some(id) => id == ticket.id,
+                None => context_job.is_some_and(|id| {
+                    self.rows.get(id).is_some_and(|row| {
+                        row.kind == "job"
+                            && !row.deleted
+                            && row.parent.as_deref() == Some(ticket.id.as_str())
+                    })
+                }),
+            };
+            belongs_to_ticket
+                && !matches!((job_id, context_job), (Some(job), Some(scope)) if job != scope)
+        };
+        let mut task_view = self.record_view(&task);
+        let task_record = task_view["record"].as_object_mut().unwrap();
+        let handoffs: Vec<_> = Self::handoffs(&task.body)
+            .filter(|entry| relevant(entry))
+            .collect();
+        if !relevant(&task.body["handoff"]) {
+            task_record.remove("handoff");
+        }
+        if handoffs.is_empty() {
+            task_record.remove("handoffs");
+        } else {
+            task_record.insert("handoffs".into(), json!(handoffs));
+        }
+        Ok(json!({"project_id":self.project(&ticket)?,"task":task_view,
             "ticket":self.record_view(&ticket),"job":job.as_ref().map(|row|self.record_view(row)),
-            "run":run.as_ref().map(|row|self.record_view(row))}),
-        )
+            "run":run.as_ref().map(|row|self.record_view(row))}))
     }
     fn children(&self, id: &str) -> Vec<record::Model> {
         self.rows

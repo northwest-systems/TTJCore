@@ -343,6 +343,7 @@
 
 - [定義] **Handoff**：`Task.handoffs`（`Handoff[]`、空の場合は省略可）に保持する揮発性の申し送り。受け渡し前の複数件や、異なる作業スコープの複数件を同じ Task に保持できる。
   - [必須] 再レビューの申し送りは修正元 Ticket ごとに保持する。後続 Ticket が再レビューを依頼したときに、対応する1件だけに受領先 Ticket ID を記録する。
+  - [必須] Ticket または Job の作業文脈として申し送りを渡すときは、対象に結びつくものに絞る。Job を指定した場合は Ticket 共通の申し送りと対象 Job の申し送りを渡す。再レビューでは、修正元からその Ticket が受け取る申し送りも対象に含める。
   - [互換] 旧形式の `Task.handoff` は1件の申し送りとして読み取る。
   - [必須] `Task` の内側に配置されるため逆参照の `Handoff.task_id` は持たず、内部キーとして状況に応じて `current_ticket_id`（`tkt-*`）・`worker_id`（`wkr-*`）・`session_id`（`ssn-*`）・`current_job_id`（`job-*`）・`context`・`stop_position`・`blockers`・`notes`・`updated` を保持する（`blockers`・`notes` は空配列時は省略可）。
   - [必須] Task への参照権限を持つ複数の Session が同時に閲覧できる。

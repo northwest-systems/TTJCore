@@ -110,7 +110,7 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 
 `knowledge.list`は`parent`（または`project`）にProject IDを指定して対象Projectの未削除Knowledge（`active`・`supersed`の両方）を`items`で返します。セッション開始・引き継ぎ時は通常`record.status`が`active`の項目を自発的に参照し、振り返りや再発調査では`supersed`も確認します。
 
-`ticket.snapshot` は Ticket ID または Job ID を `id` に指定します。対象 Ticket、親 Task（`task.record.handoffs` を含む）、Job、Job の最新 Run を単一の読み取りトランザクションで返します。Ticket ID で取得すると現在 Job、Job ID で取得すると指定した Job が返ります。
+`ticket.snapshot` は Ticket ID または Job ID を `id` に指定します。対象 Ticket、親 Task、Job、Job の最新 Run を単一の読み取りトランザクションで返します。Ticket ID で取得すると現在 Job、Job ID で取得すると指定した Job が返ります。`task.record.handoffs` には、対象 Ticket や Job に結びつく申し送りと、その Ticket が受け取る再レビューの申し送りを含めます。Job ID で取得する場合、同じ Ticket 内の別 Job 専用の申し送りは除外します。Task の申し送りを全件調べる場合は `task.get` を使います。
 
 Ticket 作成時に `worker_id` を省略すると、Core が `session_id` の所属 Worker を補完します。両方を指定した場合は、所属が一致する必要があります。保存済みの Ticket と交換文書には担当 Worker の参照も保持します。
 

@@ -269,7 +269,11 @@ async fn review_receipt_atomically_appends_once_and_hands_off_to_a_new_session()
         .unwrap();
     assert_eq!(snapshot["ticket"]["record"]["id"], B);
     assert_eq!(snapshot["job"]["record"]["id"], "job-review-9");
-    let handoffs = &snapshot["task"]["record"]["handoffs"];
+    let relevant = &snapshot["task"]["record"]["handoffs"];
+    assert_eq!(relevant.as_array().unwrap().len(), 1);
+    assert_eq!(relevant[0]["review"], review);
+    let task = get(&db, "task", T).await;
+    let handoffs = &task["record"]["handoffs"];
     assert_eq!(handoffs.as_array().unwrap().len(), 3);
     assert_eq!(handoffs[1], other_handoff);
     assert_eq!(handoffs[2]["review"], review);
@@ -310,6 +314,40 @@ async fn review_receipt_atomically_appends_once_and_hands_off_to_a_new_session()
     assert_eq!(updated_handoffs[0], handoffs[0]);
     assert_eq!(updated_handoffs[1], other_handoff);
     assert_eq!(updated_handoffs[2]["received_by_ticket_id"], B);
+    let accepted = db.call("ticket.snapshot", json!({"id":B})).await.unwrap();
+    assert_eq!(
+        accepted["task"]["record"]["handoffs"],
+        json!([updated_handoffs[2]])
+    );
+    let other = db
+        .call("ticket.snapshot", json!({"id":"tkt-review-3"}))
+        .await
+        .unwrap();
+    assert!(other["task"]["record"].get("handoffs").is_none());
+}
+
+#[tokio::test]
+async fn snapshot_only_returns_handoffs_for_the_requested_ticket_or_job() {
+    let db = database().await;
+    seed(&db, &[J, K]).await;
+    let task = get(&db, "task", T).await;
+    let ticket_handoff = json!({"current_ticket_id":A,"context":"Ticket-level work"});
+    let job_handoff = json!({"current_job_id":J,"context":"First Job"});
+    let other_job = json!({"current_ticket_id":A,"current_job_id":K,"context":"Second Job"});
+    admin(&db,"task.update",json!({"id":T,"revision":task["revision"],
+        "patch":{"handoff":job_handoff,"handoffs":[ticket_handoff,other_job,{"context":"Unassigned"}]}
+    })).await.unwrap();
+    let ticket_view = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
+    assert_eq!(
+        ticket_view["task"]["record"]["handoffs"],
+        json!([ticket_handoff, other_job, job_handoff])
+    );
+    let job_view = db.call("ticket.snapshot", json!({"id":K})).await.unwrap();
+    assert_eq!(
+        job_view["task"]["record"]["handoffs"],
+        json!([ticket_handoff, other_job])
+    );
+    assert!(job_view["task"]["record"].get("handoff").is_none());
 }
 
 #[tokio::test]
