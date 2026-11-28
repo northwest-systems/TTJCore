@@ -664,6 +664,7 @@
 ## 11. 長期知識（`project.knowledge[]` の要素）
 
 - [任意] Project の `knowledge`（`project.knowledge[]`、空配列時は省略可）に再利用する知見を残す。
+- [任意] `applies_to: array<string>`：同じ Project に属する適用先の Task ID または Ticket ID の一覧。例は `["tsk-e5f6a7b8-1","tkt-c9d0e1f2-1"]`。空または未指定の項目は個別参照・管理一覧で取得できる。
 - [必須] 記録する場合は `content: string` に残す内容、`basis: string` に根拠・判断理由・出典をまとめる。
 - [必須] 元の Task・Ticket がなくても内容と判断経緯を理解できる。
 - [必須] 知識は `id` で識別し、採用状態と変更履歴を保持する。

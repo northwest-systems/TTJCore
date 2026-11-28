@@ -20,7 +20,7 @@ metadata:
 - [必須] **目標と主体確認**：Project・Task・Worker・Session を確認する。
   - [必須] Project の `id`（接頭辞 `pj-`）・`name`、Worker の `id`（接頭辞 `wkr-`）・`name`、Session の `id`（接頭辞 `ssn-`）・`worker_id` で対象と作業主体・実行単位を識別できるようにする。
   - [必須] Project・Task・Ticket・Job・Run の ID は `<接頭辞>-<英数字6桁または8桁>-<正の連番>` とする。新規 Worker は `wkr-<固有の英数字9桁>`、新規 Session は `ssn-<Worker ID>-<Worker 内の正の連番>` とする。連番は1始まりで先頭にゼロを付けない。例は `wkr-01234abcd` と `ssn-wkr-01234abcd-10`。既存の Worker・Session ID は保持する。
-  - [必須] 既存の作業と採用中（`active`）の知識を先に読み、結果を左右する不足だけを質問する。
+  - [必須] 既存の作業と、対象 Task・Ticket に適用する採用中（`active`）の知識を先に読み、結果を左右する不足だけを質問する。Ticket の作業では親 Task の適用知識も確認する。
   - [禁止] Project をリポジトリに限定する。
 - [必須] **記入**：Task・Ticket・Job すべての `objective` に「達成したいこと」を書く。
   - [必須] Task・Job の `criteria` は1件以上とし、確認対象と合格になる状態を書く。同じ証拠から判定者によらず合否を出せるようにする。証拠には目視確認や承認記録も使える。

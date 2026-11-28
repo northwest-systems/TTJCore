@@ -67,7 +67,7 @@ Project → Task → Ticket → Jobの階層を持ち、RunはJobに属します
 | Task | objective, criteria。params.parentにProject ID | id, deadline, resume, handoff |
 | Ticket | task_id, session_id, objective | id, worker_id, jobs, exclusions, depends, refs, artifacts, resume |
 | Job | objective, criteria | id, instructions |
-| Knowledge | content, basis。params.parentにProject ID | id, supersedes |
+| Knowledge | content, basis。params.parentにProject ID | id, supersedes, applies_to |
 
 Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照結果でもJobオブジェクト配列を返し、各Jobの`runs`にRunを内包します。Ticket の担当と作業定義は確定後に固定します。Job 列への追加はレビュー差し戻し受領時の一括末尾追加に限ります。別 Session への移行は旧 Ticket を閉じ、`refs` に旧 Ticket の ID を指定した新 Ticket を作成します。再レビューには `rereview_of` を使います。
 
@@ -108,9 +108,13 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 
 `project.snapshot`の`tasks`は`{task, tickets}`、各Ticketは`{ticket, jobs}`です。これらのrecordはwrapperで返り、`jobs`は実行順です。snapshotの`knowledge`は`active`なKnowledgeを返します。
 
-`knowledge.list`は`parent`（または`project`）にProject IDを指定して対象Projectの未削除Knowledge（`active`・`supersed`の両方）を`items`で返します。セッション開始・引き継ぎ時は通常`record.status`が`active`の項目を自発的に参照し、振り返りや再発調査では`supersed`も確認します。
+`knowledge.list` に `task` または `ticket` を指定すると、作業対象に適用する `active` の Knowledge を `items` で返します。`task` はその Task に直接紐づく項目、`ticket` はその Ticket または親 Task に紐づく項目が対象です。両方に紐づく項目は1回返します。管理や履歴調査では `parent` または `project` で一覧を取得し、ID が分かる場合は `knowledge.get` を使います。
 
 `ticket.snapshot` は Ticket ID または Job ID を `id` に指定します。対象 Ticket、親 Task、Job、Job の最新 Run を単一の読み取りトランザクションで返します。Ticket ID で取得すると現在 Job、Job ID で取得すると指定した Job が返ります。`task.record.handoffs` には、その Ticket 宛ての申し送りと対象 Ticket・Job が持つ申し送りだけを含めます。Job ID で取得した場合は Ticket 共通分と対象 Job の分を返します。Task の申し送りを全件調べる場合は `task.get` を使います。
+
+`ticket.snapshot` の `knowledge` には、対象 Ticket またはその親 Task に適用する `active` の Knowledge が入ります。該当がなければ空配列を返します。
+
+適用先の Task ID・Ticket ID は、Knowledge の `applies_to` に指定します。適用先は同じ Project に属します。既存の `active` 項目に紐づけるには `knowledge.update` の `patch.applies_to` を使います。空配列で適用先を解除します。置換する新規項目で `applies_to` を省略すると旧版から適用先を引き継ぎます。未指定の既存項目は管理一覧と個別取得で確認できます。
 
 Ticket 作成時に `worker_id` を省略すると、Core が `session_id` の所属 Worker を補完します。両方を指定した場合は、所属が一致する必要があります。保存済みの Ticket と交換文書には担当 Worker の参照も保持します。
 
@@ -161,7 +165,7 @@ update・delete・status.set・Runの操作は直前のgetまたはsnapshotか�
 | Task | objective, criteria, deadline, resume, handoffs（管理操作）, handoff（旧形式） |
 | Ticket | depends, refs, artifacts, resume |
 | Job | result, artifacts, resume |
-| Knowledge | status |
+| Knowledge | status, applies_to（active の項目） |
 | Worker | name |
 | Session | ended |
 

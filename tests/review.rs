@@ -93,6 +93,112 @@ async fn snapshot(db: &Store) -> Value {
 }
 
 #[tokio::test]
+async fn work_reads_only_include_active_knowledge_linked_to_the_task_or_ticket() {
+    let db = database().await;
+    seed(&db, &[J]).await;
+    admin(&db, "ticket.create", ticket(B, &[K])).await.unwrap();
+    for (id, targets) in [
+        ("shared", json!([T, A])),
+        ("first", json!([A])),
+        ("second", json!([B])),
+        ("unlinked", json!([])),
+    ] {
+        admin(&db,"knowledge.create",json!({"parent":P,"record":{
+            "id":id,"content":"Applicable work rule","basis":"Recorded evidence","applies_to":targets
+        }})).await.unwrap();
+    }
+    admin(&db,"knowledge.create",json!({"parent":P,"record":{
+        "id":"first-revised","content":"Revised work rule","basis":"New evidence","supersedes":"first"
+    }})).await.unwrap();
+
+    let ids = |items: &Value| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["record"]["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let task_only = db.call("knowledge.list", json!({"task":T})).await.unwrap();
+    assert_eq!(ids(&task_only["items"]), ["shared"]);
+    let first = db.call("ticket.snapshot", json!({"id":J})).await.unwrap();
+    assert_eq!(ids(&first["knowledge"]), ["first-revised", "shared"]);
+    let second = db
+        .call("knowledge.list", json!({"ticket":B}))
+        .await
+        .unwrap();
+    assert_eq!(ids(&second["items"]), ["second", "shared"]);
+    assert_eq!(
+        get(&db, "knowledge", "unlinked").await["record"]["id"],
+        "unlinked"
+    );
+
+    let unlinked = get(&db, "knowledge", "unlinked").await;
+    admin(
+        &db,
+        "knowledge.update",
+        json!({"id":"unlinked","revision":unlinked["revision"],
+        "patch":{"applies_to":[A]}}),
+    )
+    .await
+    .unwrap();
+    let first = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
+    assert_eq!(
+        ids(&first["knowledge"]),
+        ["first-revised", "shared", "unlinked"]
+    );
+    let older = get(&db, "knowledge", "first").await;
+    assert!(
+        admin(
+            &db,
+            "knowledge.update",
+            json!({"id":"first","revision":older["revision"],
+        "patch":{"applies_to":[B]}})
+        )
+        .await
+        .is_err()
+    );
+    admin(
+        &db,
+        "project.create",
+        json!({"record":{"id":"pj-review-2","name":"Other project"}}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        admin(
+            &db,
+            "knowledge.create",
+            json!({"parent":"pj-review-2","record":{
+                "content":"Different project","basis":"Separate source","applies_to":[T]
+            }})
+        )
+        .await
+        .is_err()
+    );
+    let document = db
+        .call("document.export", json!({"project":P}))
+        .await
+        .unwrap();
+    let restored = database().await;
+    admin(
+        &restored,
+        "document.import",
+        json!({"documents":[document]}),
+    )
+    .await
+    .unwrap();
+    let restored_scope = restored
+        .call("knowledge.list", json!({"ticket":A}))
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&restored_scope["items"]),
+        ["first-revised", "shared", "unlinked"]
+    );
+}
+
+#[tokio::test]
 async fn review_receipt_atomically_appends_once_and_hands_off_to_a_new_session() {
     const NEXT_SESSION: &str = "ssn-review-2";
     let db = database().await;

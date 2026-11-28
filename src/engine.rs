@@ -310,7 +310,56 @@ impl Engine {
         }
         Ok(json!({"project_id":self.project(&ticket)?,"task":task_view,
             "ticket":self.record_view(&ticket),"job":job.as_ref().map(|row|self.record_view(row)),
-            "run":run.as_ref().map(|row|self.record_view(row))}))
+            "run":run.as_ref().map(|row|self.record_view(row)),
+            "knowledge":self.work_knowledge(&task, Some(&ticket))?}))
+    }
+    pub fn work_knowledge(
+        &self,
+        task: &record::Model,
+        ticket: Option<&record::Model>,
+    ) -> Result<Vec<Value>> {
+        let project = self.project(task)?;
+        Ok(self
+            .rows
+            .values()
+            .filter(|row| {
+                row.kind == "knowledge"
+                    && !row.deleted
+                    && row.parent.as_deref() == Some(project.as_str())
+                    && row.body["status"] == "active"
+            })
+            .filter(|row| {
+                row.body["applies_to"].as_array().is_some_and(|targets| {
+                    targets.iter().filter_map(Value::as_str).any(|target| {
+                        target == task.id.as_str()
+                            || ticket.is_some_and(|ticket| target == ticket.id.as_str())
+                    })
+                })
+            })
+            .map(view)
+            .collect())
+    }
+    fn validate_knowledge_scope(&self, body: &Value, project: &str, imported: bool) -> Result<()> {
+        for id in strings(body, "applies_to", false)? {
+            let Some(target) = self
+                .rows
+                .get(&id)
+                .filter(|target| imported || !target.deleted)
+            else {
+                if imported {
+                    continue;
+                }
+                return Err(rule("Knowledge scope target does not exist"));
+            };
+            if !matches!(target.kind.as_str(), "task" | "ticket")
+                || self.project(target)? != project
+            {
+                return Err(rule(
+                    "Knowledge must apply to Tasks or Tickets in the same Project",
+                ));
+            }
+        }
+        Ok(())
     }
     fn children(&self, id: &str) -> Vec<record::Model> {
         self.rows
@@ -531,7 +580,11 @@ impl Engine {
                     )?;
                     initial_status(&mut body)?;
                 } else {
-                    Self::allowed(&body, &["id", "content", "basis", "supersedes"])?;
+                    Self::allowed(
+                        &body,
+                        &["id", "content", "basis", "supersedes", "applies_to"],
+                    )?;
+                    self.validate_knowledge_scope(&body, &parent.id, false)?;
                     if let Some(id) = body.get("supersedes") {
                         let mut old = self.get(
                             id.as_str()
@@ -544,6 +597,11 @@ impl Engine {
                             return Err(rule(
                                 "supersedes must reference active Knowledge in the same Project",
                             ));
+                        }
+                        if body.get("applies_to").is_none()
+                            && let Some(targets) = old.body.get("applies_to")
+                        {
+                            body["applies_to"] = targets.clone();
                         }
                         old.body["status"] = json!("supersed");
                         self.save(old, "knowledge.superseded")?;
@@ -891,7 +949,7 @@ impl Engine {
             "job" => &["result", "artifacts", "resume"],
             "worker" => &["name"],
             "session" => &["ended"],
-            "knowledge" => &["status"],
+            "knowledge" => &["status", "applies_to"],
             _ => return Err(rule("Runs are updated through run.finish")),
         };
         Self::allowed(patch, allowed)?;
@@ -931,6 +989,12 @@ impl Engine {
         {
             return Err(invalid("Knowledge status must be active or supersed"));
         }
+        if kind == "knowledge"
+            && patch.get("applies_to").is_some()
+            && row.body["status"] != "active"
+        {
+            return Err(rule("Only active Knowledge may change its scope"));
+        }
         if p.get("display").is_some() {
             let display = Self::display(p.get("display"))?;
             if !row.flags["display"].is_object() {
@@ -966,6 +1030,9 @@ impl Engine {
             Self::validate(kind, &self.record_body(&row))?;
         } else {
             Self::validate(kind, &row.body)?;
+        }
+        if kind == "knowledge" && patch.get("applies_to").is_some() {
+            self.validate_knowledge_scope(&row.body, &self.project(&row)?, false)?;
         }
         if kind == "task" && patch.get("handoff").is_some() && p["mode"] != "management" {
             let run = self.get(&text(p, "run")?)?;
@@ -2113,6 +2180,13 @@ impl Engine {
                 }
             }
             self.dependencies(ticket)?;
+        }
+        for change in self
+            .changes
+            .iter()
+            .filter(|change| change.row.kind == "knowledge" && change.event == "record.created")
+        {
+            self.validate_knowledge_scope(&change.row.body, &change.project, true)?;
         }
         self.check_cycles()?;
         Ok(json!({"imported": count}))

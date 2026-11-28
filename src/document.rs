@@ -183,6 +183,8 @@ pub struct Knowledge {
     pub status: String,
     pub content: String,
     pub basis: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applies_to: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supersedes: Option<String>,
 }
@@ -380,6 +382,12 @@ impl Knowledge {
         non_empty("Knowledge.id", &self.id)?;
         non_empty("Knowledge.content", &self.content)?;
         non_empty("Knowledge.basis", &self.basis)?;
+        texts("Knowledge.applies_to", &self.applies_to, false)?;
+        for target in &self.applies_to {
+            if !is_id_of("task", target) && !is_id_of("ticket", target) {
+                return Err(fail("Knowledge.applies_to must contain Task or Ticket IDs"));
+            }
+        }
         optional_text("Knowledge.supersedes", &self.supersedes)?;
         if !matches!(self.status.as_str(), "active" | "supersed") {
             return Err(fail("Knowledge status must be active or supersed"));
