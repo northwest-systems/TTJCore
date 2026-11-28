@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-/// Record kinds whose IDs follow `<prefix>-<6 or 8 alphanumerics>-<n>`.
+/// Record kinds with generated TTJ IDs.
 pub const ID_KINDS: [(&str, &str); 7] = [
     ("project", "pj"),
     ("task", "tsk"),
@@ -34,31 +34,47 @@ pub const STATUSES: [&str; 7] = [
 pub fn prefix(kind: &str) -> Option<&'static str> {
     ID_KINDS.iter().find(|(k, _)| *k == kind).map(|(_, p)| *p)
 }
-/// Checks `^(pj|tsk|tkt|job|run|wkr|ssn)-[A-Za-z0-9]{6}([A-Za-z0-9]{2})?-[1-9][0-9]*$`.
 pub fn is_id(id: &str) -> bool {
     ID_KINDS.iter().any(|(kind, _)| is_id_of(kind, id))
 }
 pub fn is_id_of(kind: &str, id: &str) -> bool {
+    if kind == "session" && session_worker_id(id).is_some() {
+        return true;
+    }
     let Some(prefix) = prefix(kind) else {
         return false;
     };
     let Some(rest) = id.strip_prefix(prefix).and_then(|r| r.strip_prefix('-')) else {
         return false;
     };
+    if kind == "worker" && rest.len() == 9 && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return true;
+    }
     let Some((series, number)) = rest.split_once('-') else {
         return false;
     };
     matches!(series.len(), 6 | 8)
         && series.bytes().all(|c| c.is_ascii_alphanumeric())
-        && number
-            .bytes()
-            .next()
-            .is_some_and(|c| (b'1'..=b'9').contains(&c))
-        && number.bytes().all(|c| c.is_ascii_digit())
+        && positive_increment(number)
+}
+
+fn positive_increment(number: &str) -> bool {
+    matches!(number.as_bytes().first(), Some(b'1'..=b'9'))
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Extracts the complete Worker ID from a Session ID in the new format.
+pub fn session_worker_id(id: &str) -> Option<&str> {
+    let (worker, number) = id.strip_prefix("ssn-")?.rsplit_once('-')?;
+    (is_id_of("worker", worker) && positive_increment(number)).then_some(worker)
 }
 /// Splits a TTJ ID into its series and increment for natural ordering.
 pub fn sequence(id: &str) -> Option<(&str, u64)> {
     let (head, number) = id.rsplit_once('-')?;
+    if head == "wkr" {
+        return None;
+    }
     Some((head, number.parse().ok()?))
 }
 
@@ -69,10 +85,7 @@ fn id_field(kind: &str, field: &str, id: &str) -> Result<()> {
     if is_id_of(kind, id) {
         Ok(())
     } else {
-        Err(fail(format!(
-            "{field} must be a {kind} ID like {}-a1b2c3d4-1",
-            prefix(kind).unwrap_or_default()
-        )))
+        Err(fail(format!("{field} must be a valid {kind} ID")))
     }
 }
 fn non_empty(field: &str, value: &str) -> Result<()> {
@@ -340,6 +353,9 @@ impl Session {
     pub fn check(&self) -> Result<()> {
         id_field("session", "Session.id", &self.id)?;
         id_field("worker", "Session.worker_id", &self.worker_id)?;
+        if session_worker_id(&self.id).is_some_and(|worker| worker != self.worker_id) {
+            return Err(rule("Session ID must contain its Worker ID"));
+        }
         optional_datetime("Session.started", &self.started)?;
         optional_datetime("Session.ended", &self.ended)
     }
@@ -873,6 +889,18 @@ mod tests {
         }
         assert!(is_id_of("ticket", "tkt-abcdef-1"));
         assert!(!is_id_of("job", "tkt-abcdef-1"));
+        assert!(is_id_of("worker", "wkr-01234abcd"));
+        assert!(is_id_of("worker", "wkr-abcdef-10"));
+        assert_eq!(
+            session_worker_id("ssn-wkr-01234abcd-10"),
+            Some("wkr-01234abcd")
+        );
+        assert_eq!(
+            session_worker_id("ssn-wkr-abcdef-10-1"),
+            Some("wkr-abcdef-10")
+        );
+        assert!(!is_id_of("session", "ssn-wkr-01234abcd-01"));
+        assert!(is_id_of("session", "ssn-abcdef-1"));
         assert_eq!(sequence("job-1a2b3c4d-12"), Some(("job-1a2b3c4d", 12)));
     }
 

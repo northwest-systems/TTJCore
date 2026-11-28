@@ -372,7 +372,18 @@ impl Engine {
         }
         if body.get("id").is_none() {
             let prefix = document::prefix(kind);
-            if let Some(prefix) = prefix {
+            if kind == "worker" {
+                loop {
+                    let id = format!("wkr-{}", id_series(random(), 9));
+                    if !self.rows.contains_key(&id)
+                        && !self.reserved_ids.contains(&id)
+                        && !reserved.contains(&id)
+                    {
+                        body["id"] = json!(id);
+                        break;
+                    }
+                }
+            } else if let Some(prefix) = prefix {
                 let all: Vec<_> = self
                     .rows
                     .keys()
@@ -380,21 +391,14 @@ impl Engine {
                     .chain(reserved.iter())
                     .filter(|id| document::is_id_of(kind, id))
                     .collect();
-                let head = all
-                    .first()
-                    .map(|id| id.rsplit_once('-').unwrap().0.to_owned())
-                    .unwrap_or_else(|| {
-                        let mut number = random();
-                        let mut series = String::new();
-                        for _ in 0..8 {
-                            series.push(
-                                b"0123456789abcdefghijklmnopqrstuvwxyz"[(number % 36) as usize]
-                                    as char,
-                            );
-                            number /= 36;
-                        }
-                        format!("{prefix}-{series}")
-                    });
+                let head = if kind == "session" {
+                    let worker = text(body, "worker_id")?;
+                    format!("ssn-{worker}")
+                } else {
+                    all.first()
+                        .map(|id| id.rsplit_once('-').unwrap().0.to_owned())
+                        .unwrap_or_else(|| format!("{prefix}-{}", id_series(random(), 8)))
+                };
                 let previous = all
                     .iter()
                     .filter_map(|id| id.rsplit_once('-'))
@@ -527,6 +531,10 @@ impl Engine {
                 let parent = self.get(&text(&body, "task_id")?)?;
                 if parent.kind != "task" || terminal(&parent.body) {
                     return Err(rule("Ticket needs a non-terminal Task"));
+                }
+                if body.get("worker_id").is_none() {
+                    let session = self.get(&text(&body, "session_id")?)?;
+                    body["worker_id"] = json!(text(&session.body, "worker_id")?);
                 }
                 self.check_session(&body)?;
                 jobs = match body.get("jobs") {
@@ -2117,6 +2125,15 @@ fn initial_status(body: &mut Value) -> Result<()> {
     body["status"] = json!("todo");
     Ok(())
 }
+fn id_series(mut number: u128, length: usize) -> String {
+    let mut series = String::with_capacity(length);
+    for _ in 0..length {
+        series.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(number % 36) as usize] as char);
+        number /= 36;
+    }
+    series
+}
+
 fn increment(number: &str) -> String {
     let mut bytes = number.as_bytes().to_vec();
     for byte in bytes.iter_mut().rev() {

@@ -681,7 +681,7 @@ pub fn discover() -> Value {
             "task":{"required":["objective","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status"]},
             "worker":{"required":["name"]},
             "session":{"required":["worker_id"],"optional":["started","ended"]},
-            "ticket":{"required":["task_id","worker_id","session_id","objective"],"optional":["jobs","exclusions","depends","refs","rereview_of","artifacts","resume","status"],
+            "ticket":{"required":["task_id","session_id","objective"],"optional":["worker_id","jobs","exclusions","depends","refs","rereview_of","artifacts","resume","status"],
                 "jobs":"Array of complete Job objects; IDs and order are fixed atomically"},
             "job":{"required":["objective","criteria"],"optional":["instructions","status"]},
             "knowledge":{"required":["content","basis"],"parent":"Project ID in params.parent","optional":["supersedes"]}
@@ -692,7 +692,7 @@ pub fn discover() -> Value {
             "depends":"Array of Ticket IDs",
             "handoffs":"Volatile Task Handoff array; legacy handoff object remains readable",
             "deadline":"Timezone-qualified RFC 3339 datetime",
-            "id":"<pj|tsk|tkt|job|run|wkr|ssn>-<6 or 8 alphanumerics>-<positive increment without leading zeros>; generated when omitted. Knowledge IDs are separate.",
+            "id":"wkr-<9 alphanumerics>, ssn-<Worker ID>-<positive increment>, or <pj|tsk|tkt|job|run>-<6 or 8 alphanumerics>-<positive increment>; generated when omitted. Legacy Worker and Session IDs remain valid.",
             "revision":"Integer returned by the latest read"
         },
         "editable_fields":{

@@ -57,7 +57,7 @@ responseにはrequestと同じ`protocol`・`id`、および`result`または`err
 
 Project → Task → Ticket → Jobの階層を持ち、RunはJobに属します。Ticketは1つのTaskに所属します。KnowledgeはProjectに属します。
 
-create入力の`id`は省略すると、7種それぞれの接頭辞（`pj-`・`tsk-`・`tkt-`・`job-`・`run-`・`wkr-`・`ssn-`）と英数字8桁の系列、1始まりのインクリメントで生成します（例：`tsk-12abcd00-1`）。明示IDは英数字6桁または8桁の系列も許容し、増分のゼロ埋めを拒否します。削除済み・物理削除済みを含むIDを再利用しません。KnowledgeのIDは別形式です。
+作成時の `id` を省略すると、Worker は `wkr-<固有の英数字9桁>`、Session は `ssn-<Worker ID>-<Worker 内の連番>` で自動発行します。明示した新形式の Session ID は `worker_id` と一致させてください。旧 Worker・Session ID は既存の参照とともに保持できます。Project・Task・Ticket・Job・Run は従来の系列と連番で採番し、Knowledge は別形式です。削除済みの ID も再利用しません。
 
 | record | required field | optional field |
 |---|---|---|
@@ -65,7 +65,7 @@ create入力の`id`は省略すると、7種それぞれの接頭辞（`pj-`・`
 | Session | worker_id | id, started, ended |
 | Project | name | id |
 | Task | objective, criteria。params.parentにProject ID | id, deadline, resume, handoff |
-| Ticket | task_id, worker_id, session_id, objective | id, jobs, exclusions, depends, refs, artifacts, resume |
+| Ticket | task_id, session_id, objective | id, worker_id, jobs, exclusions, depends, refs, artifacts, resume |
 | Job | objective, criteria | id, instructions |
 | Knowledge | content, basis。params.parentにProject ID | id, supersedes |
 
@@ -111,6 +111,8 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 `knowledge.list`は`parent`（または`project`）にProject IDを指定して対象Projectの未削除Knowledge（`active`・`supersed`の両方）を`items`で返します。セッション開始・引き継ぎ時は通常`record.status`が`active`の項目を自発的に参照し、振り返りや再発調査では`supersed`も確認します。
 
 `ticket.snapshot` は Ticket ID または Job ID を `id` に指定します。対象 Ticket、親 Task（`task.record.handoffs` を含む）、Job、Job の最新 Run を単一の読み取りトランザクションで返します。Ticket ID で取得すると現在 Job、Job ID で取得すると指定した Job が返ります。
+
+Ticket 作成時に `worker_id` を省略すると、Core が `session_id` の所属 Worker を補完します。両方を指定した場合は、所属が一致する必要があります。保存済みの Ticket と交換文書には担当 Worker の参照も保持します。
 
 ### レビューの依頼・受領・引き継ぎ
 
