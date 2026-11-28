@@ -49,7 +49,7 @@ Core へ直接接続する。標準接続では `ttjcore ensure` で準備し、
    ttjcore call ticket.snapshot --params '{"id":"<ticket-id>"}'
    ttjcore call task.get --params '{"id":"<task-id>"}'
    ```
-   - `Task.handoffs` では `current_ticket_id` や Ticket の参照から対象の1件を選ぶ。再レビュー時は `rereview_of` が示す修正元の申し送りを確認する。
+   - `ticket.snapshot` で対象 Ticket・Job に関連する `Task.handoffs` を取得する。作業継続や担当交代では `target_ticket_id` で受け手の Ticket を指定し、再レビューでは `rereview_of` が示す修正元の申し送りを確認する。
    - Handoff は補足キャッシュであり、再開条件・前提依存・中止理由・成果物の正本は永続レコード（`depends`・`Run.wait`・`Run.result`・`Ticket.cancel_reason`・`resume`・`artifacts`）で確認する。
    - Handoff を閲覧できることは Ticket の実行権限を意味しない（確定済みの `worker_id`・`session_id` が一致する担当 Session のみが実行できる）。
 4. **Project 全体の俯瞰が必要な場合のみ `project.snapshot` を使う**：

@@ -616,7 +616,8 @@
 - [定義] `handoffs` は Task の複数の申し送りを保持する配列。Task 完了時に消去する。旧形式の `handoff` オブジェクトも1件として読み取れる。
 - [必須] 再レビューへの Handoff では `current_ticket_id` に修正元 Ticket を指定する。`review` に `pr`、修正後の `commit`、`findings`（各指摘の `finding`、`response`、`verification`）、`next_check` を記録する。
 - [任意] `current_ticket_id: string | null`：現在対象または直近の Ticket ID（`tkt-*`）。
-- [任意] `received_by_ticket_id: string`：再レビューの申し送りを受領した後続 Ticket ID。
+- [任意] `target_ticket_id: string`：作業継続、担当交代、再試行、再レビューなどの申し送りを受け取る、同じ Task の Ticket ID。
+- [任意] `received_by_ticket_id: string`：申し送りを受領した Ticket ID。宛先が指定されている場合は `target_ticket_id` と一致させる。
 - [任意] `worker_id: string | null`：対象 Ticket の `Worker.id`（`wkr-*`）。
 - [任意] `session_id: string | null`：対象 Ticket を担当する `Session.id`（`ssn-*`）。
 - [任意] `current_job_id: string | null`：現在 Job の ID（`job-*`）。

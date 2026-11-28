@@ -351,6 +351,69 @@ async fn snapshot_only_returns_handoffs_for_the_requested_ticket_or_job() {
 }
 
 #[tokio::test]
+async fn ordinary_handoff_reaches_its_target_ticket_and_session() {
+    let db = database().await;
+    seed(&db, &[J]).await;
+    let next_session = "ssn-review-2";
+    admin(
+        &db,
+        "session.create",
+        json!({"record":{"id":next_session,"worker_id":W}}),
+    )
+    .await
+    .unwrap();
+    let mut target = ticket(B, &[K]);
+    target["record"]["session_id"] = json!(next_session);
+    admin(&db, "ticket.create", target).await.unwrap();
+    let other = "tkt-review-3";
+    admin(&db, "ticket.create", ticket(other, &["job-review-3"]))
+        .await
+        .unwrap();
+    let note = json!({"current_ticket_id":A,"current_job_id":J,"target_ticket_id":B,
+        "context":"Continue checking the recovered files","stop_position":"Before checksum verification"});
+    let task = get(&db, "task", T).await;
+    let mut invalid = note.clone();
+    invalid["received_by_ticket_id"] = json!(other);
+    assert!(
+        admin(
+            &db,
+            "task.update",
+            json!({"id":T,"revision":task["revision"],
+        "patch":{"handoffs":[invalid]}})
+        )
+        .await
+        .is_err()
+    );
+    admin(
+        &db,
+        "task.update",
+        json!({"id":T,"revision":task["revision"],
+            "patch":{"handoffs":[note,{"context":"Another scope","target_ticket_id":other}]}
+        }),
+    )
+    .await
+    .unwrap();
+    let target = db.call("ticket.snapshot", json!({"id":K})).await.unwrap();
+    assert_eq!(target["ticket"]["record"]["session_id"], next_session);
+    assert_eq!(target["task"]["record"]["handoffs"], json!([note]));
+    let other = db
+        .call("ticket.snapshot", json!({"id":other}))
+        .await
+        .unwrap();
+    assert_eq!(
+        other["task"]["record"]["handoffs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        other["task"]["record"]["handoffs"][0]["context"],
+        "Another scope"
+    );
+}
+
+#[tokio::test]
 async fn first_review_approval_closes_the_ticket_without_correction_jobs() {
     let db = database().await;
     seed(&db, &[J]).await;

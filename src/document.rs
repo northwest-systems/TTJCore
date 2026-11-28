@@ -225,6 +225,8 @@ pub struct Handoff {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewHandoff>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_ticket_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub received_by_ticket_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated: Option<String>,
@@ -416,6 +418,7 @@ impl Handoff {
                 "handoff.current_ticket_id",
                 &self.current_ticket_id,
             ),
+            ("ticket", "handoff.target_ticket_id", &self.target_ticket_id),
             (
                 "ticket",
                 "handoff.received_by_ticket_id",
@@ -431,6 +434,12 @@ impl Handoff {
         }
         texts("handoff.blockers", &self.blockers, false)?;
         texts("handoff.notes", &self.notes, false)?;
+        if let (Some(target), Some(receiver)) =
+            (&self.target_ticket_id, &self.received_by_ticket_id)
+            && target != receiver
+        {
+            return Err(rule("Handoff recipient must match its target Ticket"));
+        }
         if let Some(review) = &self.review {
             if self.current_ticket_id.is_none() || review.findings.is_empty() {
                 return Err(fail("Review Handoff requires a source Ticket and findings"));

@@ -251,7 +251,7 @@
 - **チケット単位のファイル分割による排他操作（単一スキーマ・空配列省略）**：ルートで `project.tasks[]` と `tickets[].jobs[].runs[]` が分離されており空配列は記載を省略できるため、**100% 同一のルート JSON スキーマ** のまま以下のようにファイルを分割して各 Worker が自分の Ticket ファイルだけを排他更新できる。
   1. **Task 側のファイル**：`protocol` と単一オブジェクト `project`（必要に応じて `workers`, `sessions`）のみを記載し、`tickets` は省略（`Task` 内にも `tickets` や `jobs` の記載は一切なし）。
   2. **各 Worker の Ticket ファイル**：`protocol` と `tickets`（自分が担当する Ticket とその `jobs[].runs[]`）のみを記載し、`project`, `workers`, `sessions` は省略。`task_id` で親 Task に紐づく。
-- **並列実行の非阻害**：一方の Ticket が `waiting` や `blocked` になったり、Task 内に別 Ticket の申し送りが残っていたりしても、無関係な独立 Ticket の開始・並行実行を遮ったり直列化したりしてはならない（[規格本文](specification.md) §6・§8.2・§9.1・禁止事項 #16）。
+- **並列実行の非阻害**：一方の Ticket が `waiting` や `blocked` になったり、Task 内に別 Ticket の申し送りが残っていたりしても、無関係な独立 Ticket の開始・並行実行を遮ったり直列化したりしてはならない（[規格本文](specification.md) 第6節・第8.2節・第9.1節・禁止事項 #16）。
 
 ### サンプル JSON パターン
 
@@ -486,7 +486,7 @@
 - **実行依存フィールド名 `depends`**：実行依存は `Ticket.depends`（前提 Ticket ID `tkt-*` の配列）として記述する。情報共有専用の `refs` とは明確に区別し、循環依存は厳禁とする。
 - **先行 Ticket 未完了時の状態（計画内待機 `waiting` と計画外障害 `blocked`）**：
   1. **通常の先行 Ticket 完了待ち**：先行 Ticket が進行中（`todo` / `doing` 等）の間、後続 Ticket は計画内の前提待機として `status: "waiting"` とし、先行 Ticket が `status: "completed"` になった時点で依存評価操作により `waiting → todo` へ解除される。
-  2. **先行 Ticket の中止や成果物欠落による `blocked` とその解除**：先行 Ticket（例：`tkt-3c4d5e6f-1`）が `status: "canceled"` になった場合など、現行計画のままでは継続不能になったとき、後続 Ticket（`tkt-3c4d5e6f-3`）は `status: "blocked"` に遷移し `resume` に解除条件を永続記録する。その後、代替の先行 Ticket（`tkt-3c4d5e6f-2`）が完了し、未着手の後続 Ticket の `depends` 更新と課題解消が確認された時点で `blocked → todo` へ遷移してブロック解除される（[規格本文](specification.md) §5.2・§7）。
+  2. **先行 Ticket の中止や成果物欠落による `blocked` とその解除**：先行 Ticket（例：`tkt-3c4d5e6f-1`）が `status: "canceled"` になった場合など、現行計画のままでは継続不能になったとき、後続 Ticket（`tkt-3c4d5e6f-3`）は `status: "blocked"` に遷移し `resume` に解除条件を永続記録する。その後、代替の先行 Ticket（`tkt-3c4d5e6f-2`）が完了し、未着手の後続 Ticket の `depends` 更新と課題解消が確認された時点で `blocked → todo` へ遷移してブロック解除される（[規格本文](specification.md) 第5.2節・第7節）。
 
 ### サンプル JSON パターン
 
@@ -805,7 +805,7 @@ Job 実行中に外部システムの応答や承認を待つ計画内待機（`
 Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラーやタイムアウトで失敗（`Run.result: "failed"`）したものの、同じ作業計画（同一 Ticket・同一 Session・同一 Job）のまま回復可能であるため、失敗した旧 Run を閉じて新しい Run（`run-5a6b7c8d-2`）を追加・実行するシナリオ。
 
 ### 規格上のポイント（どの状態・フィールドを使うか）
-- **回復可能な中断と Job `status: "doing"` の維持**：Run が 1 回失敗・終了しただけで即座に Job や Ticket を `completed`・`canceled`・`blocked` にしてはならない（[規格本文](specification.md) §8.2）。同一計画・同一 Session で再試行できる間は Job・Ticket ともに `status: "doing"` を維持する。
+- **回復可能な中断と Job `status: "doing"` の維持**：Run が 1 回失敗・終了しただけで即座に Job や Ticket を `completed`・`canceled`・`blocked` にしてはならない（[規格本文](specification.md) 第8.2節）。同一計画・同一 Session で再試行できる間は Job・Ticket ともに `status: "doing"` を維持する。
 - **旧 Run の閉鎖と新 Run の追加**：旧 Run（`run-5a6b7c8d-1`）の終了確定時に `result: "failed"`（および `ended`）を記録して閉じ、前の実行が停止（または残存副作用がない安全条件）していることを確認した上で、同一 Ticket（`tkt-5e6f7a8b-1`）・同一 Session（`ssn-2b3c4d5e-1`）で当該 Job（`job-5e6f7a8b-1`）の `runs` 配列に新しい `Run`（`run-5a6b7c8d-2`）を追加して再試行する。
 
 ### サンプル JSON パターン
@@ -1060,6 +1060,29 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 - **正本保存の原則と Task 完了時の揮発・消去**：再開に必須の条件（`resume`, `Run.wait`, `cancel_reason`, `artifacts`）は必ず永続正本側に保存し、Handoff を正式履歴の正本にしてはならない（禁止事項 #15）。Task 完了時に `handoff` スロットを消去しても正式履歴は一切失われず、再利用する恒久知見のみを選別して `Project.knowledge`（`status: "active"`）へ記録する。
 
 ### サンプル JSON パターン
+
+担当交代の例では、旧 Ticket の確認済み作業と停止位置を Handoff に残し、新しい担当 Ticket を宛先にする。受け手の作業文脈には、その Ticket 宛ての申し送りと自身の作業に結びつく申し送りを渡す。
+
+```json
+{
+  "protocol": "TTJ/1.2.0",
+  "project": {
+    "id": "pj-a1b2c3d4-1",
+    "name": "ファイルの復旧",
+    "tasks": [{
+      "id": "tsk-e5f6a7b8-1",
+      "objective": "バックアップからファイルを復旧する",
+      "criteria": ["復旧したファイルのチェックサムが一覧の値と一致する"],
+      "handoffs": [{
+        "current_ticket_id": "tkt-c9d0e1f2-1",
+        "target_ticket_id": "tkt-c9d0e1f2-2",
+        "context": "回復したファイルの一覧を照合済み。",
+        "stop_position": "チェックサムの照合前"
+      }]
+    }]
+  }
+}
+```
 
 #### パターン 7-A：作業進行中の Task 揮発性 `handoff` スロットと永続正本
 
@@ -1581,10 +1604,10 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
 作成・レビュー差し戻し・修正・再レビューを経て複数の Ticket が作られた長寿命 `Task` が目標を達成して完了する際、終了済み旧 Ticket のアーカイブ・折りたたみ、揮発性 Handoff の消去、および Task 完了判定を行ってクリーンな終了状態にするシナリオ。
 
 ### 規格上のポイント（どの状態・フィールドを使うか）
-- **終了済み旧 Ticket の即時アーカイブ・折りたたみ**：各 Ticket は終了（`completed` / `canceled`）時点で成果（`artifacts`）・結果（`result`）・中止理由（`cancel_reason`）を永続化する。次 Ticket が未作成でも終了済み Ticket は即座にアーカイブ・折りたたみ可能とする（[規格本文](specification.md) §4・§6）。チケット単位でファイルを分割している場合は、終了済み Ticket ファイルをアーカイブ移動し、Task 側のファイルには `project.tasks[]` と昇格した `project.knowledge[]` のみをクリーンに保持できる。
+- **終了済み旧 Ticket の即時アーカイブ・折りたたみ**：各 Ticket は終了（`completed` / `canceled`）時点で成果（`artifacts`）・結果（`result`）・中止理由（`cancel_reason`）を永続化する。次 Ticket が未作成でも終了済み Ticket は即座にアーカイブ・折りたたみ可能とする（[規格本文](specification.md) 第4節・第6節）。チケット単位でファイルを分割している場合は、終了済み Ticket ファイルをアーカイブ移動し、Task 側のファイルには `project.tasks[]` と昇格した `project.knowledge[]` のみをクリーンに保持できる。
 - **Ticket 肥大化対策と Task 完了判定**：
   - `refs`（`fixes`, `derived_from`, `rerun_of`, `related`）によって「初稿 → 差し戻しレビュー → 修正 → 承認レビュー」の系列を構造化し、終了済み旧 Ticket を折りたたんで管理負荷を抑える。
-  - **完了 Ticket 数だけで Task の達成率や完了を決めてはならない**（[規格本文](specification.md) §2・§6）。`task_id` で紐づく全 Ticket が終端状態であり、差し戻しや中止で未達だった必須範囲が後続 Ticket で解決され、`Task.criteria` をすべて満たしていることを確認して `Task.status: "completed"` とする。
+  - **完了 Ticket 数だけで Task の達成率や完了を決めてはならない**（[規格本文](specification.md) 第2節・第6節）。`task_id` で紐づく全 Ticket が終端状態であり、差し戻しや中止で未達だった必須範囲が後続 Ticket で解決され、`Task.criteria` をすべて満たしていることを確認して `Task.status: "completed"` とする。
 - **揮発性 Handoff の消去と長期知識の分離**：Task 完了時には全 Run が終了確定済みとなり、Task 内の揮発性 `handoff` スロットは長期記憶として残さず消去（省略）する。将来再利用する恒久知見のみを `Project.knowledge`（`status: "active"`、旧知識の置換時は旧記録を `"supersed"` にして `supersedes` で参照）に昇格させて保持する。
 
 ### サンプル JSON パターン

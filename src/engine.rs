@@ -271,12 +271,14 @@ impl Engine {
         let relevant = |handoff: &Value| {
             let context_ticket = handoff["current_ticket_id"].as_str();
             let context_job = handoff["current_job_id"].as_str();
+            let target = handoff["target_ticket_id"].as_str();
             let recipient = handoff["received_by_ticket_id"].as_str();
-            if handoff["review"].is_object()
-                && (recipient == Some(ticket.id.as_str())
-                    || (recipient.is_none()
-                        && context_ticket.is_some()
-                        && context_ticket == ticket.body["rereview_of"].as_str()))
+            if recipient.or(target) == Some(ticket.id.as_str())
+                || (handoff["review"].is_object()
+                    && recipient.is_none()
+                    && target.is_none()
+                    && context_ticket.is_some()
+                    && context_ticket == ticket.body["rereview_of"].as_str())
             {
                 return true;
             }
@@ -736,6 +738,9 @@ impl Engine {
                     handoff["current_ticket_id"] == source
                         && handoff["review"].is_object()
                         && handoff["received_by_ticket_id"].is_null()
+                        && handoff["target_ticket_id"]
+                            .as_str()
+                            .is_none_or(|target| target == ticket.id)
                 });
             if ticket.started
                 || jobs.len() != 1
@@ -826,7 +831,7 @@ impl Engine {
             .get("review")
             .filter(|review| review.is_object())
             .ok_or_else(|| invalid("review Handoff is required"))?;
-        let handoff = json!({
+        let mut handoff = json!({
             "current_ticket_id":ticket.id, "worker_id":ticket.body["worker_id"],
             "session_id":ticket.body["session_id"], "updated":self.now, "review":review
         });
@@ -837,6 +842,9 @@ impl Engine {
         {
             if !existing["received_by_ticket_id"].is_null() {
                 return Err(rule("A received review Handoff cannot be replaced"));
+            }
+            if let Some(target) = existing.get("target_ticket_id") {
+                handoff["target_ticket_id"] = target.clone();
             }
             *existing = handoff;
         } else {

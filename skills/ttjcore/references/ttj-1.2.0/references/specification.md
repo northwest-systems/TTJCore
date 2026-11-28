@@ -47,7 +47,7 @@
   - [定義] 共通の作業状態や自動完了は規定しない。
 - [定義] **Task**：Project 内の長寿命な成果目標を管理する単位。
   - [必須] `project.tasks[]` の要素として配置され、`id`（接頭辞 `tsk-`）・`objective`・`criteria`（および任意の `status`・`deadline`・`resume`・`handoff`）を持つ（`Project.tasks[]` の内側に配置されるため逆参照の `Task.project` フィールドは持たず、`tickets` はルート直下の `tickets[]` に分離されるため `Task` 内には `tickets` や `jobs` を持たない）。
-  - [必須] 単一の Project に属し、目標・達成条件・ルート `tickets[]` のうち `task_id` で当該 Task に紐づく複数 Ticket の管理・結果集約・現在の進捗・ブロッカー・揮発性 Handoff（`handoff`）・最終達成判定を扱う。
+  - [必須] 単一の Project に属し、目標・達成条件・ルート `tickets[]` のうち `task_id` で当該 Task に紐づく複数 Ticket の管理・結果集約・現在の進捗・ブロッカー・揮発性 Handoff（`handoffs`）・最終達成判定を扱う。
   - [任意] 期限がある場合だけ `deadline` に Task の完了期限を書く。
   - [必須] 期限を記載する場合はタイムゾーン付きの ISO 8601 日時を使う。
   - [定義] 期限の超過そのものは作業状態の遷移条件にしない。
@@ -76,7 +76,7 @@
   - [禁止] 同じ目標・成果物・確認条件を別の欄へ転記させる。
 - [定義] **識別**：`id` は保存中のレコードを一意に参照する値。
   - [必須] Project・Task・Ticket・Job・Run の ID は `<接頭辞>-<英数字6桁または8桁>-<正の連番>` とする。新規 Worker は `wkr-<固有の英数字9桁>`、新規 Session は `ssn-<Worker ID>-<Worker 内の正の連番>` とする。連番は1始まりで先頭にゼロを付けない。例は `wkr-01234abcd` と `ssn-wkr-01234abcd-10`。既存の Worker・Session ID は保持する。
-  - [例] Project: `pj-a1b2c3d4-1`、Task: `tsk-e5f6a7b8-1`、Ticket: `tkt-c9d0e1f2-1`（連番: `tkt-c9d0e1f2-2`）、Job: `job-1a2b3c4d-1`（連番: `job-1a2b3c4d-2`）、Run: `run-5e6f7a8b-1`（連番: `run-5e6f7a8b-2`）、Worker: `wkr-7c8d9e0f-1`（連番: `wkr-7c8d9e0f-2`）、Session: `ssn-2b3c4d5e-1`（連番: `ssn-2b3c4d5e-2`）。
+  - [例] Project: `pj-a1b2c3d4-1`、Task: `tsk-e5f6a7b8-1`、Ticket: `tkt-c9d0e1f2-1`（連番: `tkt-c9d0e1f2-2`）、Job: `job-1a2b3c4d-1`（連番: `job-1a2b3c4d-2`）、Run: `run-5e6f7a8b-1`（連番: `run-5e6f7a8b-2`）、Worker: `wkr-01234abcd`、Session: `ssn-wkr-01234abcd-1`（次の Session: `ssn-wkr-01234abcd-2`）。
   - [必須] Project と Worker は対象を判別できる名称（`name`）を持つ。
   - [任意] 上記7種以外の他レコード（知識・監査記録等）の ID 形式・発行方法・保存先は運用で決める。
   - [禁止] 同じ ID を複数のレコードへ割り当てる、または Project・Task・Ticket・Job・Run・Worker・Session に指定外の ID 形式・接頭辞を使う。
@@ -343,7 +343,8 @@
 
 - [定義] **Handoff**：`Task.handoffs`（`Handoff[]`、空の場合は省略可）に保持する揮発性の申し送り。受け渡し前の複数件や、異なる作業スコープの複数件を同じ Task に保持できる。
   - [必須] 再レビューの申し送りは修正元 Ticket ごとに保持する。後続 Ticket が再レビューを依頼したときに、対応する1件だけに受領先 Ticket ID を記録する。
-  - [必須] Ticket または Job の作業文脈として申し送りを渡すときは、対象に結びつくものに絞る。Job を指定した場合は Ticket 共通の申し送りと対象 Job の申し送りを渡す。再レビューでは、修正元からその Ticket が受け取る申し送りも対象に含める。
+  - [必須] 申し送りは、作業継続、担当交代、再試行、障害対応後の再開などで使う。受け手の Ticket が決まったら `target_ticket_id` で同じ Task の Ticket を指定できる。
+  - [必須] Ticket または Job の作業文脈には、対象に結びつく申し送りと、その Ticket 宛ての申し送りを渡す。Job を指定した場合は Ticket 共通の分と対象 Job の分を渡す。
   - [互換] 旧形式の `Task.handoff` は1件の申し送りとして読み取る。
   - [必須] `Task` の内側に配置されるため逆参照の `Handoff.task_id` は持たず、内部キーとして状況に応じて `current_ticket_id`（`tkt-*`）・`worker_id`（`wkr-*`）・`session_id`（`ssn-*`）・`current_job_id`（`job-*`）・`context`・`stop_position`・`blockers`・`notes`・`updated` を保持する（`blockers`・`notes` は空配列時は省略可）。
   - [必須] Task への参照権限を持つ複数の Session が同時に閲覧できる。
@@ -388,7 +389,7 @@
 - [禁止] 5. Job に複雑なワークフロー構造を追加する。
 - [禁止] 6. Job に個別担当を設定する。
 - [禁止] 7. Ticket に複数担当を設定する、または途中で Ticket の担当（`worker_id`・`session_id`）を変更する。
-- [禁止] 8. §4 のレビュー差し戻し受領による一括末尾追加以外で、確定済み Ticket の Job 列を変更する。
+- [禁止] 8. 第4節のレビュー差し戻し受領による一括末尾追加以外で、確定済み Ticket の Job 列を変更する。
 - [禁止] 9. 終了済み Ticket を再開する。
 - [禁止] 10. 循環する完了依存を許す。
 - [禁止] 11. Handoff の閲覧権限を実行権と同一視する。
