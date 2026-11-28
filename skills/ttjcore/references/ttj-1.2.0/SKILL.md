@@ -1,8 +1,8 @@
 ---
 name: ttj
-description: TTJ v1.1.0 に基づき、Worker と Session を分離した Task・Ticket・Job・Run の計画と実行管理、実行依存と情報共有参照、Task 所属の揮発性 Handoff、Project の長期知識を管理・点検する。TTJ の適用や準拠確認を求められた場合に使う。
+description: TTJ v1.2.0 に基づき、Worker と Session を分離した Task・Ticket・Job・Run の計画と実行管理、実行依存と情報共有参照、Task 所属の揮発性 Handoff、Project の長期知識を管理・点検する。TTJ の適用や準拠確認を求められた場合に使う。
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # TTJ
@@ -11,7 +11,7 @@ metadata:
   - [禁止] Worker 種別（人間・Bot・AI 等）で業務ロジックや状態遷移を分岐させる、または `owner_type` を必須にする。
   - [禁止] 特定の Agent・Bot・オーケストレーターへの依存を TTJ の規則へ持ち込む。
   - [必須] ラベルはその行だけに適用し、配下の項目へ継承しない。
-  - [必須] JSON を読み書きする場合はルートの `protocol` で規格名と版を確認し、出力には `"TTJ/1.1.0"` を付ける。
+  - [必須] JSON を読み書きする場合はルートの `protocol` で規格名と版を確認し、出力には `"TTJ/1.2.0"` を付ける。
   - [必須] JSON は「0〜複数があり得る項目（`workers`, `sessions`, `knowledge`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列（空配列 `[]`・1要素 `[ {...} ]`・複数要素 `[ {...}, {...} ]` のいずれも許容、空配列時は記載省略可）とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクト（記載しない場合は省略可）とする」原則に従う。ルートを `protocol`・`workers`・`sessions`・`project`・`tickets` の5キーのみとし、Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledge[]`・`project.tasks[].handoffs`。`Task` 内に `tickets` は持たない）、Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]`（各 `Ticket` に親 Task を示す `task_id` 必須）に統一する（逆参照の `Task.project`・`Handoff.task_id` や、`Ticket.jobs` の ID 配列／実体分離は廃止）。これにより同一スキーマのまま、Task 側のファイル（`protocol` と `project` 等のみ、`tickets` 省略）と Ticket 側のファイル（`protocol` と `tickets` のみ、`project` 等省略）に分割してチケット単位で排他操作することも、1ファイルに同居させることもできる。
   - [禁止] 同じ文書の子レコードへ版情報を転記する。
 

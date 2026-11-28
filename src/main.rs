@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use ttjcore::{PROTOCOL, autostart, ipc, profile, startup};
-const HELP: &str = "TTJCore: TTJ 1.1.0 local CLI and shared IPC service
+const HELP: &str = "TTJCore: TTJ 1.2.0 local CLI and shared IPC service
 Usage:
   ttjcore [--profile NAME | --home DIR] ensure
   ttjcore [--profile NAME | --home DIR] autostart register|unregister

@@ -5,7 +5,7 @@ description: TTJCoreでProject・Task・Ticket・Job・Run・Worker・Session・
 
 # TTJCore
 
-計画・依存・実行・完了判定・申し送りの規則は、同梱の[TTJ 1.1.0規格本文](references/ttj-1.1.0/references/specification.md)を読む。記入項目と例は[JSON参照形式](references/ttj-1.1.0/references/json-format.md)で確認する。同梱文書は[TTJ v1.1.0](https://github.com/northwest-systems/TTJ/tree/1907cbcea7de364f6ca882556c05801a8c4eacdc)を基に、Core が採用するレビュー規定を反映している。[ライセンス](references/ttj-1.1.0/LICENSE)も同梱する。
+計画・依存・実行・完了判定・申し送りの規則は、同梱の[TTJ 1.2.0規格本文](references/ttj-1.2.0/references/specification.md)を読む。記入項目と例は[JSON参照形式](references/ttj-1.2.0/references/json-format.md)で確認する。[ライセンス](references/ttj-1.2.0/LICENSE)も同梱する。
 
 Coreの利用契約は[protocol](references/protocol.md)を読む。接続・method・record・event・errorをこの文書から確認し、実機の`ttjcore methods`で対応methodとfieldを確認する。
 

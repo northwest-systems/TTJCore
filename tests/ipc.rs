@@ -42,7 +42,7 @@ async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
     let stream = Stream::connect(name).await.unwrap();
     let mut writer = &stream;
     let mut reader = BufReader::new(&stream);
-    let subscription = json!({"jsonrpc":"2.0","protocol":PROTOCOL,"auth":info["token"],"id":"subscribe",
+    let subscription = json!({"jsonrpc":"2.0","protocol":"TTJ/1.1.0","auth":info["token"],"id":"subscribe",
         "method":"events.subscribe","params":{"cursor":0,"project":"pj-abcdef-1"}});
     writer
         .write_all(format!("{subscription}\n").as_bytes())
@@ -50,19 +50,22 @@ async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
         .unwrap();
     let mut line = String::new();
     reader.read_line(&mut line).await.unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&line).unwrap()["result"]["cursor"],
-        0
-    );
+    let subscribed = serde_json::from_str::<Value>(&line).unwrap();
+    assert_eq!(subscribed["protocol"], "TTJ/1.1.0");
+    assert_eq!(subscribed["result"]["cursor"], 0);
     let batch = ipc::call(
         &home,
         json!([null,{"jsonrpc":"2.0","protocol":PROTOCOL,
-        "id":"batch-read","method":"project.list"}]),
+        "id":"batch-read","method":"project.list"},{"jsonrpc":"2.0","protocol":"TTJ/1.1.0",
+        "id":"legacy-read","method":"project.list"}]),
     )
     .await
     .unwrap();
     assert_eq!(batch[0]["error"]["code"], -32600);
     assert_eq!(batch[1]["id"], "batch-read");
+    assert_eq!(batch[1]["protocol"], PROTOCOL);
+    assert_eq!(batch[2]["id"], "legacy-read");
+    assert_eq!(batch[2]["protocol"], "TTJ/1.1.0");
     let wait_home = home.clone();
     let waiting = tokio::spawn(async move {
         ipc::call(
@@ -85,6 +88,7 @@ async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
         .unwrap();
     let notification: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(notification["method"], "ttj.changed");
+    assert_eq!(notification["protocol"], "TTJ/1.1.0");
     assert_eq!(
         notification["params"]["events"][0]["project"],
         "pj-abcdef-1"

@@ -1,11 +1,11 @@
-//! TTJ 1.1.0 JSON document model.
+//! TTJ 1.2.0 JSON document model.
 //!
 //! A TTJ document always uses the same root schema: `protocol`, `workers[]`,
 //! `sessions[]`, the single `project` object (with `knowledge[]` and `tasks[]`)
 //! and the root `tickets[]` (with `jobs[].runs[]`). Empty arrays and an absent
 //! `project` are omitted on output and read back as empty, so one schema covers
 //! both a single combined file and Task/Ticket split files.
-use crate::{PROTOCOL, Result, invalid, rule};
+use crate::{PROTOCOL, Result, invalid, rule, supported_protocol};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -577,7 +577,7 @@ impl Wait {
 fn parse<T: for<'de> Deserialize<'de>>(what: &str, value: &Value) -> Result<T> {
     serde_json::from_value(value.clone()).map_err(|e| fail(format!("Invalid {what}: {e}")))
 }
-/// Validates one stored record body against the TTJ 1.1.0 schema.
+/// Validates one stored record body against the TTJ 1.2.0 schema.
 pub fn check_record(kind: &str, body: &Value) -> Result<()> {
     match kind {
         "worker" => parse::<Worker>("Worker", body)?.check(),
@@ -655,11 +655,8 @@ impl Document {
             ..Self::default()
         }
     }
-    /// Reads a TTJ 1.1.0 document. Omitted arrays become empty arrays.
+    /// Reads a supported TTJ document. Omitted arrays become empty arrays.
     pub fn parse(value: &Value) -> Result<Self> {
-        if value.get("protocol").and_then(Value::as_str) != Some(PROTOCOL) {
-            return Err(fail(format!("protocol must be {PROTOCOL}")));
-        }
         let document: Self = parse("TTJ document", value)?;
         document.validate()?;
         Ok(document)
@@ -669,8 +666,8 @@ impl Document {
     }
     /// Checks every record and the references that can be resolved inside this document.
     pub fn validate(&self) -> Result<()> {
-        if self.protocol != PROTOCOL {
-            return Err(fail(format!("protocol must be {PROTOCOL}")));
+        if supported_protocol(&self.protocol).is_none() {
+            return Err(fail("Unsupported TTJ document protocol"));
         }
         let mut ids = BTreeSet::new();
         let mut unique = |id: &str| {
@@ -786,8 +783,8 @@ impl Document {
     pub fn merge(documents: impl IntoIterator<Item = Document>) -> Result<Self> {
         let mut merged = Self::new();
         for document in documents {
-            if document.protocol != PROTOCOL {
-                return Err(fail(format!("protocol must be {PROTOCOL}")));
+            if supported_protocol(&document.protocol).is_none() {
+                return Err(fail("Unsupported TTJ document protocol"));
             }
             for worker in document.workers {
                 match merged.workers.iter().find(|w| w.id == worker.id) {
@@ -906,7 +903,7 @@ mod tests {
 
     fn combined() -> Value {
         json!({
-            "protocol": "TTJ/1.1.0",
+            "protocol": PROTOCOL,
             "workers": [{"id": "wkr-7c8d9e0f-1", "name": "Alpha"}],
             "sessions": [{"id": "ssn-2b3c4d5e-1", "worker_id": "wkr-7c8d9e0f-1",
                 "started": "2026-01-01T01:00:00Z"}],

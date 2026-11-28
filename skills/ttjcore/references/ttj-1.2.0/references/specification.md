@@ -1,8 +1,8 @@
-# TTJ Specification v1.1.0
+# TTJ Specification v1.2.0
 
 **Task–Ticket–Job 管理規格**
 
-- [定義] 規格版：`1.1.0`。
+- [定義] 規格版：`1.2.0`。
 - [定義] 文書状態：`stable`。
 
 ## 1. 基本原則
@@ -10,12 +10,12 @@
 - [定義] **TTJ**：担当や環境が変わっても、作業・申し送り・知識を安全に継続する規格。
   - [任意] 単一主体・複数主体の分担・担当引き継ぎ・長寿命 Task の継続運用に使う。
   - [必須] 必要な情報を一度だけ記録する。
-  - [必須] **Task / Ticket 分離構造の単一 JSON スキーマと配列・単一オブジェクトの原則**：0〜複数があり得る項目（`workers`, `sessions`, `knowledge`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。JSON 文書のルートオブジェクトは `protocol`（`"TTJ/1.1.0"`、必須）・`workers`・`sessions`・`project`・`tickets` の5キーのみで構成し、Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledge[]`・`project.tasks[].handoffs`。`Task` の中に `tickets` は持たない）、Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離・統一する。各 `Ticket` は所属する親 Task を `task_id`（`tsk-*`、必須）で参照し、`Ticket.jobs` には ID 文字列配列ではなく `Job` オブジェクトの実体を実行順に格納する（親要素の内側に配置される `Task.project`・`Handoff.task_id` 等の逆参照は持たない）。
+  - [必須] **Task / Ticket 分離構造の単一 JSON スキーマと配列・単一オブジェクトの原則**：0〜複数があり得る項目（`workers`, `sessions`, `knowledge`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。JSON 文書のルートオブジェクトは `protocol`（`"TTJ/1.2.0"`、必須）・`workers`・`sessions`・`project`・`tickets` の5キーのみで構成し、Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledge[]`・`project.tasks[].handoffs`。`Task` の中に `tickets` は持たない）、Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離・統一する。各 `Ticket` は所属する親 Task を `task_id`（`tsk-*`、必須）で参照し、`Ticket.jobs` には ID 文字列配列ではなく `Job` オブジェクトの実体を実行順に格納する（親要素の内側に配置される `Task.project`・`Handoff.task_id` 等の逆参照は持たない）。
   - [必須] **空配列・未記載項目の省略規則とファイル分割**：すべての配列フィールドは、空配列 `[]`・1要素 `[ {...} ]`・複数要素 `[ {...}, {...} ]` のいずれも許容し、空配列 `[]` の場合はそのフィールドの記載自体を省略できる（省略時は空配列 `[]` として扱う）。また、単一オブジェクトの `project` も Ticket 分割ファイル等で記載しない場合は省略できる。これにより、100% 同一のルート JSON スキーマのまま、Task 側の管理ファイル（`protocol` と単一オブジェクト `project` 等のみを記載し `tickets` は省略）と、チケット単位の分割ファイル（`protocol` と `tickets` のみを記載し `project` 等は省略）にファイルを分けてチケット単位で排他操作する運用と、1ファイルにまとめる運用の双方を統一的に扱える。
   - [禁止] 不要な分類・専用の型・重複記入・不要な状態機械を増やす。
   - [禁止] 特定の Agent・Bot・オーケストレーター実装への依存を TTJ へ組み込む。
 - [定義] **規格の識別**：`protocol` は JSON 文書の規格名と版を表す。
-  - [必須] JSON で保存・交換する場合は文書ルートに `protocol: "TTJ/1.1.0"` を持つ。
+  - [必須] JSON で保存・交換する場合は文書ルートに `protocol: "TTJ/1.2.0"` を持つ。
   - [定義] 同じ文書に含まれる子レコードはその版を共有し、個別の転記は不要。
   - [必須] 読み手は規格名と版を確認して解釈する。
   - [任意] 識別項目は生成側が補完する。

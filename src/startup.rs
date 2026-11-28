@@ -1,5 +1,5 @@
 use crate::{
-    ipc,
+    PROTOCOL, ipc,
     profile::{self, Settings},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -13,8 +13,11 @@ use std::{
 async fn ready(home: &Path, expected: [u8; 32], saved: bool) -> io::Result<bool> {
     match ipc::running_settings(home).await {
         None => Ok(false),
-        Some(Some(active)) if active == expected => Ok(true),
-        Some(None) if !saved => Ok(true),
+        Some((version, _)) if version != PROTOCOL => Err(io::Error::other(
+            "The running Core uses an older protocol; stop it before running ensure",
+        )),
+        Some((_, Some(active))) if active == expected => Ok(true),
+        Some((_, None)) if !saved => Ok(true),
         Some(_) => Err(io::Error::other(
             "The running Core uses different or unknown settings; stop it before running ensure",
         )),

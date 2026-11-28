@@ -2,7 +2,7 @@ use crate::{
     PROTOCOL, Result, conflict,
     engine::{Engine, history_summary, strings, text, view},
     entity::{history, meta, operation, record},
-    invalid, rule,
+    invalid, rule, supported_protocol,
 };
 use sea_orm::{
     ActiveModelTrait,
@@ -69,7 +69,7 @@ impl Store {
             .one(&db)
             .await?
             .ok_or_else(|| rule("Initialize the database with ttjcore init"))?;
-        if protocol.protocol != PROTOCOL {
+        if supported_protocol(&protocol.protocol).is_none() {
             return Err(rule("Unsupported database protocol"));
         }
         let (changes, _) = tokio::sync::broadcast::channel(64);

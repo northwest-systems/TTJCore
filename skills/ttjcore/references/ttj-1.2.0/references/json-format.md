@@ -1,10 +1,10 @@
-# TTJ JSON参照形式 v1.1.0
+# TTJ JSON参照形式 v1.2.0
 
 - [定義] 以下は項目ごとの記入方法と例であり、ラベルはその行だけに適用する。
 - [必須] 作業規則は [規格本文](specification.md) に従う。
 - [必須] **配列と単一オブジェクトの原則、およびルートスキーマ構造（`project.tasks[]` とルート `tickets[].jobs[].runs[]` の分離スキーマ）**：0〜複数があり得る項目（`workers`, `sessions`, `knowledge`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列（空配列 `[]`・1件・複数件すべて許容、空配列時は記載省略可）とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。すべての TTJ JSON 文書は以下の単一ルートスキーマに統一する。ルート直下に `tasks`・`jobs`・`runs`・`handoff`・`knowledge` 等を直接配置する抜粋フラット形式や、ルートの `project` を配列 `projects` にする構造、`Task` の内側に `tickets` をネストする構造、または `Ticket.jobs` を ID 文字列配列にして `Job` 実体を外に出す二重管理は行わない。
   - [必須] **Root オブジェクトのキー（以下の5つのみ。配列はいずれも空配列時は記載省略可、単一オブジェクト `project` も未記載時は省略可）**：
-    - `protocol`: `"TTJ/1.1.0"`（必須）
+    - `protocol`: `"TTJ/1.2.0"`（必須）
     - `workers`: `array<Worker>`（0〜複数あり得るため配列、空配列時は省略可）
     - `sessions`: `array<Session>`（0〜複数あり得るため配列、空配列時は省略可）
     - `project`: `Project`（1つに定まっているため単一オブジェクト。Ticket 分割ファイル等で記載しない場合は省略可。内部に `id`, `name`, `knowledge[]`, `tasks[]`（および `tasks[].handoffs`）を持ち、`Task` の中に `tickets` は持たない）
@@ -33,7 +33,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "workers": [
     {
       "id": "wkr-01234abcd",
@@ -53,7 +53,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "sessions": [
     {
       "id": "ssn-wkr-01234abcd-10",
@@ -74,7 +74,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "勉強会の運営"
@@ -97,7 +97,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "勉強会の運営",
@@ -143,7 +143,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "workers": [
     {
       "id": "wkr-7c8d9e0f-1",
@@ -179,7 +179,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-1",
@@ -218,7 +218,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "勉強会の運営",
@@ -281,7 +281,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-1",
@@ -308,7 +308,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-2",
@@ -348,7 +348,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-6",
@@ -395,7 +395,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-4",
@@ -460,7 +460,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-3",
@@ -509,7 +509,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-5",
@@ -537,7 +537,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-4",
@@ -578,7 +578,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-c9d0e1f2-1",
@@ -630,7 +630,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "勉強会の運営",
@@ -675,7 +675,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "勉強会の運営",

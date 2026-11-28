@@ -1,8 +1,8 @@
-# TTJ 1.1.0 代表ユースケースとサンプルパターン（UC-01〜UC-10）
+# TTJ 1.2.0 代表ユースケースとサンプルパターン（UC-01〜UC-10）
 
 本文書は、[規格本文](specification.md) および [JSON参照形式](json-format.md) を実運用へ適用する際に迷いやすい代表的な **10場面（UC-01〜UC-10）** について、**「どのような場面か（シナリオ）」「規格上のポイント（どの状態・フィールドを使うか）」「サンプル JSON パターン」** をまとめた実践リファレンスである。
 
-すべての JSON サンプルは TTJ 1.1.0 の配列・単一オブジェクト原則と単一ルートスキーマ（0〜複数があり得る項目のみ配列とし、1つだけに定まっている項目は単一オブジェクトとする原則に基づき、ルートキーは `protocol: "TTJ/1.1.0"` と `workers`・`sessions`・`project`（単一オブジェクト）・`tickets` の5つのみ、Project / Task 階層は `project.tasks[]` および `project.knowledge[]`・`project.tasks[].handoffs`、Ticket 以下の階層はルート直下の `tickets[].jobs[].runs[]` で各 `Ticket` に親 `task_id` 必須）と[規格本文の ID 形式](specification.md)に従う。一部の例には、互換読み込みの対象となる旧形式の Worker・Session ID を使用している。空配列 `[]` および未記載の単一オブジェクト `project` は記載自体を省略できる規則により、1ファイルに `project` と `tickets` を両方記載するパターンと、Task 側のファイル（`project.tasks[]` のみで `tickets` / `jobs` の記載なし）と Ticket 側のファイル（`tickets[].jobs[].runs[]` のみで `task_id` 付き）に分割して排他操作するパターンの双方を100%同一スキーマで表現できる。
+すべての JSON サンプルは TTJ 1.2.0 の配列・単一オブジェクト原則と単一ルートスキーマ（0〜複数があり得る項目のみ配列とし、1つだけに定まっている項目は単一オブジェクトとする原則に基づき、ルートキーは `protocol: "TTJ/1.2.0"` と `workers`・`sessions`・`project`（単一オブジェクト）・`tickets` の5つのみ、Project / Task 階層は `project.tasks[]` および `project.knowledge[]`・`project.tasks[].handoffs`、Ticket 以下の階層はルート直下の `tickets[].jobs[].runs[]` で各 `Ticket` に親 `task_id` 必須）と[規格本文の ID 形式](specification.md)に従う。一部の例には、互換読み込みの対象となる旧形式の Worker・Session ID を使用している。空配列 `[]` および未記載の単一オブジェクト `project` は記載自体を省略できる規則により、1ファイルに `project` と `tickets` を両方記載するパターンと、Task 側のファイル（`project.tasks[]` のみで `tickets` / `jobs` の記載なし）と Ticket 側のファイル（`tickets[].jobs[].runs[]` のみで `task_id` 付き）に分割して排他操作するパターンの双方を100%同一スキーマで表現できる。
 
 ---
 
@@ -29,7 +29,7 @@
 ### 規格上のポイント（どの状態・フィールドを使うか）
 - **`project.tasks[]` とルート `tickets[].jobs[]` の分離と初期状態**：`Task` は `project.tasks[]` に配置し（`Task` 内に `tickets` は持たない）、`Ticket` はルート直下の `tickets[]` に配置して `task_id`（`tsk-*`）で親 Task を必須参照する。初期 `status` はすべて `"todo"`（未実行 Job の `runs` は空配列のため省略可）。Ticket は `worker_id`（`wkr-*`）と `session_id`（`ssn-*`）を持ち、任意フィールド `exclusions` で「その Ticket でやらないこと（対象外・除外事項）」を明記して認識すり合わせ精度を高める（`exclusions` は `Ticket` にのみ配置し、`Job` には置かない）。確定後は担当セッション（`worker_id`・`session_id`）と `jobs` 配列（順序固定）・作業定義を変更しない。
 - **Run 開始**：対象 Ticket の `worker_id`・`session_id` と一致する Session が現在 Job の内部フィールド `runs`（`tickets[].jobs[].runs[]`）に初回 `Run`（`run-*`）を追加し、実作業開始と同時に Job・Ticket・`todo` の親 Task を一括で `status: "doing"` に遷移させ、`Run.started` を記録する（実行中のため `result` と `ended` はまだ無い）。実行時は `Ticket.exclusions` に記載された対象外作業を行わない。
-- **完了（completed / succeeded）と `status` / `result` 分離**：TTJ 1.1.0 では「作業工程の完了」を Task・Ticket・Job の `status: "completed"` で表し、Job の業務判定を `Job.result`（例：`"passed"`）、実行試行の成功を `Run.result: "succeeded"`（および `ended` 記録）として明確に分離する。
+- **完了（completed / succeeded）と `status` / `result` 分離**：TTJ 1.2.0 では「作業工程の完了」を Task・Ticket・Job の `status: "completed"` で表し、Job の業務判定を `Job.result`（例：`"passed"`）、実行試行の成功を `Run.result: "succeeded"`（および `ended` 記録）として明確に分離する。
 
 ### サンプル JSON パターン
 
@@ -37,7 +37,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "workers": [
     {
       "id": "wkr-7c8d9e0f-1",
@@ -105,7 +105,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -161,7 +161,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -261,7 +261,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "workers": [
     {
       "id": "wkr-7c8d9e0f-1",
@@ -305,7 +305,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-2a3b4c5d-1",
@@ -342,7 +342,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-2a3b4c5d-2",
@@ -379,7 +379,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "workers": [
     {
       "id": "wkr-7c8d9e0f-1",
@@ -494,7 +494,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -590,7 +590,7 @@
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -686,7 +686,7 @@ Job 実行中に外部システムの応答や承認を待つ計画内待機（`
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -741,7 +741,7 @@ Job 実行中に外部システムの応答や承認を待つ計画内待機（`
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -814,7 +814,7 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-5e6f7a8b-1",
@@ -851,7 +851,7 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-5e6f7a8b-1",
@@ -907,7 +907,7 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -1010,7 +1010,7 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "tickets": [
     {
       "id": "tkt-6f7a8b9c-2",
@@ -1065,7 +1065,7 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -1145,7 +1145,7 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -1242,7 +1242,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -1327,7 +1327,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -1429,7 +1429,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
@@ -1591,7 +1591,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
 
 ```json
 {
-  "protocol": "TTJ/1.1.0",
+  "protocol": "TTJ/1.2.0",
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",

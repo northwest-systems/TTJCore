@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{PROTOCOL, rpc, store::Store};
+use crate::{LEGACY_PROTOCOL, PROTOCOL, rpc, store::Store, supported_protocol};
 #[cfg(not(windows))]
 use interprocess::local_socket::GenericFilePath;
 #[cfg(windows)]
@@ -128,8 +128,8 @@ async fn send(writer: &mut &Stream, value: &Value) -> io::Result<()> {
     writer.write_all(format!("{value}\n").as_bytes()).await?;
     writer.flush().await
 }
-fn failure(id: Value, message: &str) -> Value {
-    json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":id,"error":{"code":-32001,"message":message}})
+fn failure(protocol: &str, id: Value, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","protocol":protocol,"id":id,"error":{"code":-32001,"message":message}})
 }
 pub async fn serve(store: Arc<Store>, home: PathBuf) -> io::Result<()> {
     serve_with_settings(store, home, None).await
@@ -191,39 +191,41 @@ async fn handle(
     let mut reader = BufReader::new(&stream).lines();
     let mut writer = &stream;
     let mut receiver = store.subscribe();
-    let mut subscription: Option<(Option<String>, i64)> = None;
+    let mut subscription: Option<(Option<String>, i64, &str)> = None;
     loop {
         tokio::select! {
             line=reader.next_line()=>{
                 let Some(line)=line? else {return Ok(());};
                 let parsed=serde_json::from_str::<Value>(&line);
                 if let Ok(request)=&parsed {
+                    let version=request["protocol"].as_str().and_then(supported_protocol);
                     if !authorized(request,token) {
-                        send(&mut writer,&failure(request["id"].clone(),"Local Core authentication failed")).await?;
+                        send(&mut writer,&failure(version.unwrap_or(PROTOCOL),request["id"].clone(),"Local Core authentication failed")).await?;
                         continue;
                     }
                     if request["method"]=="events.subscribe" || request["method"]=="core.stop" {
-                        if request["jsonrpc"]!="2.0" || request["protocol"]!=PROTOCOL
+                        if request["jsonrpc"]!="2.0" || version.is_none()
                             || request.get("id").is_none()
                             || !request["id"].is_string() && !request["id"].is_number() && !request["id"].is_null() {
-                            send(&mut writer,&json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":null,
+                            send(&mut writer,&json!({"jsonrpc":"2.0","protocol":version.unwrap_or(PROTOCOL),"id":null,
                                 "error":{"code":-32600,"message":"A valid request id and protocol are required"}})).await?;
                             continue;
                         }
+                        let version=version.unwrap();
                         if request["method"]=="core.stop" {
-                            send(&mut writer,&json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":request["id"],"result":{"stopping":true}})).await?;
+                            send(&mut writer,&json!({"jsonrpc":"2.0","protocol":version,"id":request["id"],"result":{"stopping":true}})).await?;
                             shutdown.notify_one();return Ok(());
                         }
                         let mut params=request.get("params").cloned().unwrap_or(json!({}));
                         match store.call("events.list",params.clone()).await {
                             Ok(result)=>{
                                 let cursor=result["cursor"].as_i64().unwrap_or(0);
-                                subscription=Some((params["project"].as_str().map(str::to_owned),cursor));
+                                subscription=Some((params["project"].as_str().map(str::to_owned),cursor,version));
                                 params["cursor"]=json!(cursor);
-                                send(&mut writer,&json!({"jsonrpc":"2.0","protocol":PROTOCOL,
+                                send(&mut writer,&json!({"jsonrpc":"2.0","protocol":version,
                                     "id":request["id"],"result":result})).await?;
                             }
-                            Err(error)=>send(&mut writer,&json!({"jsonrpc":"2.0","protocol":PROTOCOL,
+                            Err(error)=>send(&mut writer,&json!({"jsonrpc":"2.0","protocol":version,
                                 "id":request["id"],"error":error})).await?,
                         }
                         continue;
@@ -233,13 +235,14 @@ async fn handle(
             }
             received=receiver.recv(), if subscription.is_some()=>{
                 if matches!(received,Err(tokio::sync::broadcast::error::RecvError::Closed)) {return Ok(());}
-                let (project,cursor)=subscription.as_ref().unwrap();
+                let (project,cursor,version)=subscription.as_ref().unwrap();
+                let version=*version;
                 let mut params=json!({"cursor":cursor});
                 if let Some(project)=project {params["project"]=json!(project);}
                 let result=store.call("events.list",params).await.map_err(|_|io::Error::other("Cannot read change history"))?;
-                if let Some((_,cursor))=subscription.as_mut() {*cursor=result["cursor"].as_i64().unwrap_or(*cursor);}
+                if let Some((_,cursor,_))=subscription.as_mut() {*cursor=result["cursor"].as_i64().unwrap_or(*cursor);}
                 if !result["events"].as_array().is_none_or(Vec::is_empty) {
-                    send(&mut writer,&json!({"jsonrpc":"2.0","protocol":PROTOCOL,
+                    send(&mut writer,&json!({"jsonrpc":"2.0","protocol":version,
                         "method":"ttj.changed","params":result})).await?;
                 }
             }
@@ -274,27 +277,36 @@ async fn call_core(info: &ConnectionInfo, mut request: Value) -> io::Result<Valu
     serde_json::from_str(&line).map_err(|_| io::Error::other("Invalid Core response"))
 }
 
-pub(crate) async fn running_settings(home: &Path) -> Option<Option<[u8; 32]>> {
+async fn call_control(info: &ConnectionInfo, method: &str) -> io::Result<Value> {
+    let mut request =
+        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":method,"params":{}});
+    let response = call_core(info, request.clone()).await?;
+    if response["protocol"] == LEGACY_PROTOCOL && response.get("error").is_some() {
+        request["protocol"] = json!(LEGACY_PROTOCOL);
+        return call_core(info, request).await;
+    }
+    Ok(response)
+}
+
+pub(crate) async fn running_settings(home: &Path) -> Option<(&'static str, Option<[u8; 32]>)> {
     let info = read_info(home).ok()?;
-    let request =
-        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"rpc.discover","params":{}});
     let response = tokio::time::timeout(
         std::time::Duration::from_millis(500),
-        call_core(&info, request),
+        call_control(&info, "rpc.discover"),
     )
     .await
     .ok()?
     .ok()?;
-    response.get("result").map(|_| info.settings)
+    response.get("result")?;
+    let version = supported_protocol(response["protocol"].as_str()?)?;
+    Some((version, info.settings))
 }
 
 pub async fn stop(home: &Path) -> io::Result<Value> {
     use std::time::Duration;
 
     let info = read_info(home)?;
-    let request =
-        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"core.stop","params":{}});
-    let response = call_core(&info, request).await?;
+    let response = call_control(&info, "core.stop").await?;
     if response["result"]["stopping"] != true {
         return Err(io::Error::other("Core refused the stop request"));
     }
@@ -310,7 +322,10 @@ pub async fn stop(home: &Path) -> io::Result<Value> {
                 if matches!(
                     error.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) => return Ok(response),
+                ) =>
+            {
+                return Ok(response);
+            }
             Err(_) => break,
             _ => {}
         }

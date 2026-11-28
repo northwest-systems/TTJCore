@@ -1,6 +1,6 @@
 # Bashでの操作例
 
-TTJ 1.1.0対応の`ttjcore`と、JSON処理用の`jq`をPATHに置き、新しいBashで順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
+TTJ 1.2.0対応の`ttjcore`と、JSON処理用の`jq`をPATHに置き、新しいBashで順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
 
 ```bash
 # サンプル専用のSQLiteと管理主体を使ってCoreを起動する

@@ -464,7 +464,7 @@ impl Engine {
         }
         let id = text(body, "id")?;
         if document::prefix(kind).is_some() && !document::is_id_of(kind, &id) {
-            return Err(invalid("Invalid TTJ 1.1.0 ID for record kind"));
+            return Err(invalid("Invalid TTJ 1.2.0 ID for record kind"));
         }
         if self.rows.contains_key(&id) || self.reserved_ids.contains(&id) || !reserved.insert(id) {
             return Err(conflict());

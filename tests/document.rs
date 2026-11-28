@@ -1,3 +1,4 @@
+use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 use serde_json::{Value, json};
 use ttjcore::{PROTOCOL, document::Document, store::Store};
 
@@ -105,6 +106,13 @@ async fn files_and_store_round_trip_formal_records_after_handoff_loss_and_restar
     )
     .await
     .unwrap();
+    ttjcore::entity::meta::ActiveModel {
+        id: Set(1),
+        protocol: Set("TTJ/1.1.0".to_owned()),
+    }
+    .update(&db.db)
+    .await
+    .unwrap();
     db.db.close().await.unwrap();
     let db = connect(&url, false).await.unwrap();
     let value = db
@@ -112,6 +120,7 @@ async fn files_and_store_round_trip_formal_records_after_handoff_loss_and_restar
         .await
         .unwrap();
     let document = Document::parse(&value).unwrap();
+    assert_eq!(value["protocol"], "TTJ/1.2.0");
     assert!(value["project"]["tasks"][0].get("handoff").is_none());
     assert_eq!(
         value["project"]["tasks"][0]["resume"],
@@ -126,10 +135,11 @@ async fn files_and_store_round_trip_formal_records_after_handoff_loss_and_restar
     document.write(&combined).unwrap();
     assert_eq!(Document::read(&combined).unwrap(), document);
     let paths = document.write_split(directory.join("split")).unwrap();
-    let files: Vec<_> = paths
+    let mut files: Vec<_> = paths
         .iter()
         .map(|path| Document::read(path).unwrap())
         .collect();
+    files[0].protocol = "TTJ/1.1.0".into();
     assert_eq!(Document::merge(files.clone()).unwrap(), document);
     let other = connect("sqlite::memory:", true).await.unwrap();
     for file in files {
@@ -426,13 +436,9 @@ async fn import_is_atomic_and_forbidden_fields_do_not_enter_storage() {
     )
     .await
     .unwrap();
-    let next = change(
-        &db,
-        "session.create",
-        json!({"record":{"worker_id":huge}}),
-    )
-    .await
-    .unwrap();
+    let next = change(&db, "session.create", json!({"record":{"worker_id":huge}}))
+        .await
+        .unwrap();
     assert_eq!(
         next["record"]["id"],
         format!("ssn-{huge}-1000000000000000000000000000000")

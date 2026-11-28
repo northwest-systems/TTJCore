@@ -7,7 +7,7 @@
 
 ## 概要
 
-[TTJ 1.1.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・Worker・SessionとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.0です。
+[TTJ 1.2.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・Worker・SessionとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.0です。
 
 SQLiteを標準とし、SeaORMを介して任意のPostgreSQLへ切り替えられます。変更・履歴・再送結果を同じtransactionで保存します。CoreはTCPポートを開かず、Windowsではnamed pipe、Linux・macOSではUnix domain socketを使用します。
 
@@ -58,14 +58,14 @@ TTJCore/                        # Rust製CLI・Core
 ├── skills/                     # LLM向け利用スキル
 │   └── ttjcore/                # Coreの利用スキル
 │       ├── references/         # 仕様の参照資料
-│       │   ├── ttj-1.1.0/      # オフラインのTTJ規格・skill
+│       │   ├── ttj-1.2.0/      # オフラインのTTJ規格・skill
 │       │   │   ├── SKILL.md
 │       │   │   ├── LICENSE
 │       │   │   └── references/ # specification・json-format・use-cases
 │       │   └── protocol.md     # CLI・JSON-RPC・eventの仕様
 │       └── SKILL.md            # LLM向けの操作手順
 ├── src/                        # Rustソース
-│   ├── document.rs             # TTJ 1.1.0の型・検証・ファイル分割
+│   ├── document.rs             # TTJ 1.2.0の型・検証・ファイル分割
 │   ├── engine.rs               # TTJの規則・CRUD・status変更
 │   ├── entity.rs               # SeaORMのtable定義
 │   ├── ipc.rs                  # ローカルIPC・stdio bridge
@@ -77,7 +77,7 @@ TTJCore/                        # Rust製CLI・Core
 │   └── store.rs                # ORM・transaction・変更通知
 ├── tests/                      # 自動テスト
 │   ├── contract.rs             # SQLite・PostgreSQLの動作契約
-│   ├── document.rs             # 1.1.0の入出力・連番・Session・待機循環
+│   ├── document.rs             # 1.2.0の入出力・連番・Session・待機循環
 │   ├── ipc.rs                  # IPC経由の呼び出し
 │   ├── purge.rs                # Task物理削除・要約履歴・容量回収
 │   └── startup.rs              # Coreの自動起動・停止
@@ -149,7 +149,7 @@ DB設定はensure・init・serveが使います。call・rpcと各UIは同じpro
 
 CLI・JSON-RPC・eventの仕様は[protocol](skills/ttjcore/references/protocol.md)、LLM向けの入口は[skills/ttjcore/SKILL.md](skills/ttjcore/SKILL.md)です。
 
-Skillには[TTJ 1.1.0規格本文](skills/ttjcore/references/ttj-1.1.0/references/specification.md)・[JSON参照形式](skills/ttjcore/references/ttj-1.1.0/references/json-format.md)とライセンスを固定版として同梱しています。`skills/ttjcore`を参照資料ごとコピーすれば、ネット接続なしでTTJの規則とCoreの操作を確認できます。
+Skillには[TTJ 1.2.0規格本文](skills/ttjcore/references/ttj-1.2.0/references/specification.md)・[JSON参照形式](skills/ttjcore/references/ttj-1.2.0/references/json-format.md)とライセンスを固定版として同梱しています。`skills/ttjcore`を参照資料ごとコピーすれば、ネット接続なしでTTJの規則とCoreの操作を確認できます。
 
 ## テスト
 

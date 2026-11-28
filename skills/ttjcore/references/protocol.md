@@ -1,8 +1,8 @@
 # TTJCore protocol
 
-TTJCore 0.1.1のCLI・JSON-RPC contractです。`protocol`は`TTJ/1.1.0`です。UIやLLMなどのクライアントはCoreへ直接接続し、この文書と`ttjcore methods`でinterfaceを確認します。
+TTJCore 0.2.0 の CLI・JSON-RPC の仕様です。現在の `protocol` は `TTJ/1.2.0` です。`TTJ/1.1.0` のリクエストも受け付け、応答と購読通知には受け付けた版を使います。UI や LLM などのクライアントは、この文書と `ttjcore methods` でインターフェースを確認できます。
 
-TTJ自体の作業規則は同梱の[TTJ 1.1.0規格本文](ttj-1.1.0/references/specification.md)、項目と例は[JSON参照形式](ttj-1.1.0/references/json-format.md)を参照します。いずれもネット接続なしで読めます。
+TTJ自体の作業規則は同梱の[TTJ 1.2.0規格本文](ttj-1.2.0/references/specification.md)、項目と例は[JSON参照形式](ttj-1.2.0/references/json-format.md)を参照します。いずれもネット接続なしで読めます。
 
 ## 接続とCLI
 
@@ -40,7 +40,7 @@ ttjcore --home /path/to/profile rpc
 UTF-8の1行にJSON-RPC 2.0 requestまたはbatchを入れ、改行で区切ります。responseとeventも1行ずつ返ります。stdoutに診断messageは混在させません。
 
 ```json
-{"jsonrpc":"2.0","protocol":"TTJ/1.1.0","id":"query-1","method":"project.snapshot","params":{"id":"<project-id>"}}
+{"jsonrpc":"2.0","protocol":"TTJ/1.2.0","id":"query-1","method":"project.snapshot","params":{"id":"<project-id>"}}
 ```
 
 `id`はstring・number・nullを使用できます。通常のrequestで`id`を省略するとnotificationとして処理し、responseを返しません。batchではnotificationを除いたresponseの配列を返します。`events.subscribe`と`core.stop`は`id`付きの単独requestを使ってください。
@@ -50,7 +50,7 @@ call・rpcはprofileの接続情報からtokenを読み、IPC requestの`auth`�
 responseにはrequestと同じ`protocol`・`id`、および`result`または`error`が入ります。
 
 ```json
-{"jsonrpc":"2.0","protocol":"TTJ/1.1.0","id":"query-1","error":{"code":-32004,"message":"Record not found"}}
+{"jsonrpc":"2.0","protocol":"TTJ/1.2.0","id":"query-1","error":{"code":-32004,"message":"Record not found"}}
 ```
 
 ## Recordとmethod
@@ -209,6 +209,8 @@ CoreはRunとDB内の更新権を管理します。外部processの起動・監�
 
 ## TTJファイルの入出力
 
+新規エクスポートの文書は `TTJ/1.2.0` です。`TTJ/1.1.0` の文書も取り込めます。既存の 1.1.0 データベースは移行コマンドを実行せずに開けます。1.2.0 で追加したレコードやフィールドを利用するには、それらに対応したクライアントを使います。
+
 `document.export`はoptionalの`project`（Project ID）または`tickets`（Ticket ID配列）で絞り、規格の5キーだけを持つTTJ文書を返します。単一Projectとルートtickets、その担当Worker/Sessionを含めます。`document.import`には`mode:"management", actor, reason, documents`を指定し、documentsにTTJ文書の配列を渡します。分割ファイルを結合して検証し、全レコードと履歴を一括保存します。既存の同一Worker/Sessionは共有でき、ほかの既存IDの上書きは拒否します。Ticketファイルだけを追加する場合は対応Task・Worker・Sessionを先に登録してください。
 
 ```sh
@@ -242,13 +244,13 @@ LLMやagentはCoreから直接eventを取得します。UIを経由しません�
 optionalのprojectで絞り込めます。cursor省略時は現在位置から開始します。返されたcursorはProjectの絞り込みにかかわらず全体の位置です。そのまま次の取得に渡してください。timeout時はeventsが空になります。
 
 ```json
-{"jsonrpc":"2.0","protocol":"TTJ/1.1.0","id":"watch-1","method":"events.subscribe","params":{"project":"<project-id>","cursor":0}}
+{"jsonrpc":"2.0","protocol":"TTJ/1.2.0","id":"watch-1","method":"events.subscribe","params":{"project":"<project-id>","cursor":0}}
 ```
 
 最初のresponseに未取得のeventを返し、その後は同じ接続へnotificationを送ります。
 
 ```json
-{"jsonrpc":"2.0","protocol":"TTJ/1.1.0","method":"ttj.changed","params":{"cursor":42,"events":[{"id":42,"project":"<project-id>","target":"<job-id>","event":"status.changed","operation":"example-complete","revision":3,"timestamp":"2026-01-01T00:00:00Z","status":"completed"}]}}
+{"jsonrpc":"2.0","protocol":"TTJ/1.2.0","method":"ttj.changed","params":{"cursor":42,"events":[{"id":42,"project":"<project-id>","target":"<job-id>","event":"status.changed","operation":"example-complete","revision":3,"timestamp":"2026-01-01T00:00:00Z","status":"completed"}]}}
 ```
 
 eventはcommit済みの履歴を参照します。同じoperationの再送では新しいeventを作りません。切断後は最後に受け取ったcursorから再接続します。クライアントはevents.waitまたはevents.subscribeで変更を監視し、必要に応じてsnapshotを更新します。

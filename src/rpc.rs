@@ -1,17 +1,17 @@
-use crate::{PROTOCOL, store::Store};
+use crate::{PROTOCOL, store::Store, supported_protocol};
 use serde_json::{Value, json};
 
-fn failure(id: Value, code: i32, message: &str) -> Value {
-    json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":id,"error":{"code":code,"message":message}})
+fn failure(protocol: &str, id: Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","protocol":protocol,"id":id,"error":{"code":code,"message":message}})
 }
 pub async fn dispatch(store: &Store, wire: &str) -> Option<Value> {
     let request: Value = match serde_json::from_str(wire) {
         Ok(v) => v,
-        Err(_) => return Some(failure(Value::Null, -32700, "Parse error")),
+        Err(_) => return Some(failure(PROTOCOL, Value::Null, -32700, "Parse error")),
     };
     let requests = if let Some(batch) = request.as_array() {
         if batch.is_empty() {
-            return Some(failure(Value::Null, -32600, "Invalid Request"));
+            return Some(failure(PROTOCOL, Value::Null, -32600, "Invalid Request"));
         }
         batch.clone()
     } else {
@@ -20,19 +20,23 @@ pub async fn dispatch(store: &Store, wire: &str) -> Option<Value> {
     let mut responses = vec![];
     for request in requests {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
+        let version = request["protocol"].as_str().and_then(supported_protocol);
         let valid_id = id.is_null() || id.is_string() || id.is_number();
         if !request.is_object()
             || request["jsonrpc"] != "2.0"
             || !request["method"].is_string()
             || !valid_id
         {
-            responses.push(failure(Value::Null, -32600, "Invalid Request"));
+            responses.push(failure(
+                version.unwrap_or(PROTOCOL),
+                Value::Null,
+                -32600,
+                "Invalid Request",
+            ));
             continue;
         }
         let notification = request.get("id").is_none();
-        let response = if request["protocol"] != PROTOCOL {
-            failure(id, -32602, &format!("protocol must be {PROTOCOL}"))
-        } else {
+        let response = if let Some(version) = version {
             match store
                 .call(
                     request["method"].as_str().unwrap(),
@@ -40,9 +44,11 @@ pub async fn dispatch(store: &Store, wire: &str) -> Option<Value> {
                 )
                 .await
             {
-                Ok(result) => json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":id,"result":result}),
-                Err(e) => failure(id, e.code, &e.message),
+                Ok(result) => json!({"jsonrpc":"2.0","protocol":version,"id":id,"result":result}),
+                Err(e) => failure(version, id, e.code, &e.message),
             }
+        } else {
+            failure(PROTOCOL, id, -32602, "Unsupported TTJ RPC protocol")
         };
         if !notification {
             responses.push(response);
