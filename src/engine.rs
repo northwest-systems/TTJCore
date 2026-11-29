@@ -285,27 +285,57 @@ impl Engine {
         };
         let mut task_view = self.record_view(&task);
         let task_record = task_view["record"].as_object_mut().unwrap();
-        let handoffs: Vec<_> = Self::handoffs(&task.body)
-            .filter(|entry| relevant(entry))
-            .collect();
-        if !relevant(&task.body["handoff"]) {
-            task_record.remove("handoff");
-        }
-        if handoffs.is_empty() {
-            task_record.remove("handoffs");
-        } else {
-            task_record.insert("handoffs".into(), json!(handoffs));
+        task_record.remove("handoff");
+        task_record.remove("handoffs");
+
+        let mut context = self
+            .work_knowledge_rows(&task, Some(&ticket))?
+            .into_iter()
+            .map(|row| text(&row.body, "content"))
+            .collect::<Result<Vec<_>>>()?;
+        for handoff in Self::handoffs(&task.body).filter(|entry| relevant(entry)) {
+            let mut lines = Vec::new();
+            if let Some(body) = handoff["context"]
+                .as_str()
+                .filter(|body| !body.trim().is_empty())
+            {
+                lines.push(body.to_owned());
+            }
+            if let Some(position) = handoff["stop_position"]
+                .as_str()
+                .filter(|position| !position.trim().is_empty())
+            {
+                lines.push(format!("停止位置 {position}"));
+            }
+            for blocker in strings(handoff, "blockers", false)? {
+                lines.push(format!("ブロッカー {blocker}"));
+            }
+            lines.extend(strings(handoff, "notes", false)?);
+            if !lines.is_empty() {
+                context.push(lines.join("\n"));
+            }
         }
         Ok(json!({"project_id":self.project(&ticket)?,"task":task_view,
             "ticket":self.record_view(&ticket),"job":job.as_ref().map(|row|self.record_view(row)),
             "run":run.as_ref().map(|row|self.record_view(row)),
-            "knowledge":self.work_knowledge(&task, Some(&ticket))?}))
+            "context":context}))
     }
     pub fn work_knowledge(
         &self,
         task: &record::Model,
         ticket: Option<&record::Model>,
     ) -> Result<Vec<Value>> {
+        Ok(self
+            .work_knowledge_rows(task, ticket)?
+            .into_iter()
+            .map(view)
+            .collect())
+    }
+    fn work_knowledge_rows(
+        &self,
+        task: &record::Model,
+        ticket: Option<&record::Model>,
+    ) -> Result<Vec<&record::Model>> {
         let project = self.project(task)?;
         let references = strings(&ticket.unwrap_or(task).body, "knowledges", false)?;
         Ok(self
@@ -318,7 +348,6 @@ impl Engine {
                     && row.body["status"] == "active"
             })
             .filter(|row| references.contains(&row.id))
-            .map(view)
             .collect())
     }
     fn validate_knowledge_refs(&self, body: &Value, project: &str) -> Result<()> {

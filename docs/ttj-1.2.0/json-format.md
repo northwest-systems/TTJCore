@@ -102,7 +102,7 @@
 - [必須] `task_id: string`：所属する親 Task の ID（`tsk-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `worker_id: string`：担当する単一の `Worker.id`（`wkr-*`）。確定後の変更は禁止。
 - [必須] `objective: string`：達成したい目標。
-- [任意] `knowledges: array<string>`：同じ Project に保管された Knowledge の ID 参照。作業文脈には、この配列が参照する `active` の版だけを渡す。
+- [任意] `knowledges: array<string>`：同じ Project に保管された Knowledge の ID 参照。この配列が参照する `active` の版の本文を、読み出し時の作業文脈に含める。
 - [任意] `exclusions: array<string>`：その Ticket でやらないこと・除外事項（空配列時は省略可）。LLM や担当者間の認識すり合わせ精度を上げるために記載する（`Job` には置かない）。
 - [任意] `status: string`：作業状態（`todo`・`doing`・`waiting`・`paused`・`blocked`・`completed`・`canceled`。新規作成時の未指定は `todo`）。
 - [任意] `depends: array<string>`：実行依存（先に `completed` になる必要がある前提 Ticket の ID `tkt-*` の配列、空配列時は省略可）。循環依存は禁止。
@@ -113,6 +113,8 @@
 - [任意] `jobs: array<Job>`：`Job` 実体を実行順に格納し、各 Job に `runs` を内包する。空配列時は省略可。確定後は Job 列を固定する。
 - [禁止] 旧 `assignee`、複数担当、確定後の `worker_id` 変更、Ticket 独自の `criteria`、旧 `Ticket.handoffs`、`Task` 内への `tickets` ネスト、および `Ticket.jobs` を ID 文字列配列にする実体分離。
 - [必須] Ticket と既定の Job の定義は正式作成時に一括確定する。
+
+Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（文字列配列）。Knowledge の本文と関係する Handoff の内容を一つの配列にまとめる。保存時は引き続き `Project.knowledges[]` と `Task.handoffs[]` を使う。
 
 ### 4.1. ファイル分割する場合のサンプル（Task ファイルと Ticket ファイルの分離）
 

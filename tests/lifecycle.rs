@@ -215,7 +215,7 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_ticket() {
             &db,
             "knowledge.create",
             json!({"parent":P,"record":{
-                "id":id,"content":"Applicable work rule. Reason: recorded evidence."
+                "id":id,"content":format!("Work rule for {id}")
             }}),
         )
         .await
@@ -239,8 +239,7 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_ticket() {
         "id":"first-revised","content":"Revised work rule. Reason: new evidence.","supersedes":"first"
     }})).await.unwrap();
     let superseded = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
-    assert_eq!(superseded["knowledge"].as_array().unwrap().len(), 1);
-    assert_eq!(superseded["knowledge"][0]["record"]["id"], "shared");
+    assert_eq!(superseded["context"], json!(["Work rule for shared"]));
     // Adopting a new generation is an explicit Ticket reference update.
     admin(
         &db,
@@ -262,7 +261,13 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_ticket() {
     let task_only = db.call("knowledge.list", json!({"task":T})).await.unwrap();
     assert_eq!(ids(&task_only["items"]), ["shared", "task-only"]);
     let first = db.call("ticket.snapshot", json!({"id":J})).await.unwrap();
-    assert_eq!(ids(&first["knowledge"]), ["first-revised", "shared"]);
+    assert_eq!(
+        first["context"],
+        json!([
+            "Revised work rule. Reason: new evidence.",
+            "Work rule for shared"
+        ])
+    );
     let second = db
         .call("knowledge.list", json!({"ticket":B}))
         .await
@@ -283,8 +288,12 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_ticket() {
     .unwrap();
     let first = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
     assert_eq!(
-        ids(&first["knowledge"]),
-        ["first-revised", "shared", "unlinked"]
+        first["context"],
+        json!([
+            "Revised work rule. Reason: new evidence.",
+            "Work rule for shared",
+            "Work rule for unlinked"
+        ])
     );
     let older = get(&db, "knowledge", "first").await;
     assert!(
@@ -346,27 +355,34 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_ticket() {
 }
 
 #[tokio::test]
-async fn snapshot_only_returns_handoffs_for_the_requested_ticket_or_job() {
+async fn snapshot_only_returns_context_for_the_requested_ticket_or_job() {
     let db = database().await;
     seed(&db, &[J, K]).await;
+    let empty_view = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
+    assert_eq!(empty_view["context"], json!([]));
     let task = get(&db, "task", T).await;
     let ticket_handoff = json!({"current_ticket_id":A,"context":"Ticket-level work"});
     let job_handoff = json!({"current_job_id":J,"context":"First Job"});
     let other_job = json!({"current_ticket_id":A,"current_job_id":K,"context":"Second Job"});
     admin(&db,"task.update",json!({"id":T,"revision":task["revision"],
-        "patch":{"handoff":job_handoff,"handoffs":[ticket_handoff,other_job,{"context":"Unassigned"}]}
+        "patch":{"handoff":job_handoff,"handoffs":[ticket_handoff,other_job,{"context":"Unassigned"},{"current_ticket_id":A}]}
     })).await.unwrap();
     let ticket_view = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
     assert_eq!(
-        ticket_view["task"]["record"]["handoffs"],
-        json!([ticket_handoff, other_job, job_handoff])
+        ticket_view["context"],
+        json!(["Ticket-level work", "Second Job", "First Job"])
     );
+    assert!(ticket_view.get("knowledge").is_none());
+    assert!(ticket_view["task"]["record"].get("handoff").is_none());
+    assert!(ticket_view["task"]["record"].get("handoffs").is_none());
     let job_view = db.call("ticket.snapshot", json!({"id":K})).await.unwrap();
     assert_eq!(
-        job_view["task"]["record"]["handoffs"],
-        json!([ticket_handoff, other_job])
+        job_view["context"],
+        json!(["Ticket-level work", "Second Job"])
     );
-    assert!(job_view["task"]["record"].get("handoff").is_none());
+    let stored = get(&db, "task", T).await;
+    assert_eq!(stored["record"]["handoff"], job_handoff);
+    assert_eq!(stored["record"]["handoffs"][0], ticket_handoff);
 }
 
 #[tokio::test]
@@ -380,8 +396,9 @@ async fn ordinary_handoff_reaches_its_target_ticket() {
     admin(&db, "ticket.create", ticket(other, &["job-common-3"]))
         .await
         .unwrap();
-    let note = json!({"current_ticket_id":A,"current_job_id":J,"target_ticket_id":B,
-        "context":"Continue checking the recovered files","stop_position":"Before checksum verification"});
+    let note = json!({"current_ticket_id":A,"current_job_id":J,"target_ticket_id":B,"received_by_ticket_id":B,
+        "context":"Continue checking the recovered files","stop_position":"Before checksum verification",
+        "blockers":["Waiting for the checksum list"],"notes":["Compare the two lists"]});
     let task = get(&db, "task", T).await;
     let mut invalid = note.clone();
     invalid["received_by_ticket_id"] = json!(other);
@@ -405,22 +422,18 @@ async fn ordinary_handoff_reaches_its_target_ticket() {
     .await
     .unwrap();
     let target = db.call("ticket.snapshot", json!({"id":K})).await.unwrap();
-    assert_eq!(target["task"]["record"]["handoffs"], json!([note]));
+    assert_eq!(
+        target["context"],
+        json!([
+            "Continue checking the recovered files\n停止位置 Before checksum verification\nブロッカー Waiting for the checksum list\nCompare the two lists"
+        ])
+    );
+    assert_eq!(get(&db, "task", T).await["record"]["handoffs"][0], note);
     let other = db
         .call("ticket.snapshot", json!({"id":other}))
         .await
         .unwrap();
-    assert_eq!(
-        other["task"]["record"]["handoffs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        other["task"]["record"]["handoffs"][0]["context"],
-        "Another scope"
-    );
+    assert_eq!(other["context"], json!(["Another scope"]));
 }
 
 #[tokio::test]

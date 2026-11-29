@@ -681,7 +681,7 @@ pub fn discover() -> Value {
         json!({"name":"document.export","mutates":false,"required":[],"optional":["project","tickets"]}),
         json!({"name":"document.import","mutates":true,"required":["actor","reason","documents"]}),
         json!({"name":"run.wait","mutates":true,"required":["actor","reason","id","revision","wait"]}),
-        json!({"name":"ticket.snapshot","mutates":false,"required":["id"],"description":"Read by Ticket or Job ID with parent Task, latest Run, scoped Knowledge and cursor atomically"}),
+        json!({"name":"ticket.snapshot","mutates":false,"required":["id"],"description":"Read by Ticket or Job ID with parent Task, latest Run, scoped context (array of strings), and cursor atomically"}),
         json!({"name":"task.purge","mutates":true,"required":["actor","id","revision"],
             "description":"Physically remove a terminal Task and all descendants; retain summary history and Knowledge; reject external Ticket references"}),
         json!({"name":"core.stop","mutates":false,"required":[],"transport":"IPC service control"}),

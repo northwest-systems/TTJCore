@@ -2,7 +2,7 @@
 
 作業の最小単位は Job です。進捗率・進捗メッセージ・現在作業を別途記入せず、Job の順序・状態・objective から表示を生成します。`run.progress` は廃止しました。Run の記録は任意で、Core は実行がコマンドかどうかを判別しません。
 
-`ticket.snapshot` は、対象 Ticket、親 Task、現在 Job、Job の最新 Run、Ticket の `knowledges[]` が参照する active な Knowledge、関連する Handoff、監視用 cursor を同じ読み取り transaction から返します。Knowledge 本体は Project に保管されます。親 Task の Knowledge 参照は Ticket へ配布しません。
+`ticket.snapshot` は、対象 Ticket、親 Task、現在 Job、Job の最新 Run、作業文脈 `context`、監視用 `cursor` を同じ読み取りトランザクションから返します。`context` は、Ticket が参照する active な Knowledge の本文と、その Ticket に関係する Handoff の内容をまとめた文字列配列です。
 
 ```sh
 ttjcore --home /path/to/profile watch <ticket-id>

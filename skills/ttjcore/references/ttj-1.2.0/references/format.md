@@ -30,6 +30,7 @@ Task に tickets・jobs・project をネストしない。Job・Run に親 ID �
 - status の初期値は todo。Knowledge の初期状態は active。Task・Ticket の knowledges は同じ Project の Knowledge ID 配列。
 - depends は Ticket ID 配列。refs の各要素は ticket_id と任意の kind・note を持つ。artifacts・exclusions は文字列配列。
 - Handoff は current_ticket_id、current_job_id、worker_id、target_ticket_id、received_by_ticket_id、context、stop_position、blockers、notes、updated を状況に応じて保持する。blockers・notes は文字列配列。旧単数 handoff は1件として読める。
+- Ticket・Job の作業文脈 `context` は読み出し時の文字列配列。保存レコードの `Handoff.context` は文字列。
 - Run.wait は配列にせず単一オブジェクト。target、condition、since、resume_point、timeout、resolved を保持する。deadline・日時にはタイムゾーンを付ける。
 - Project・Task・Ticket・Job・Run の ID は接頭辞 pj・tsk・tkt・job・run と、英数字6桁または8桁の系列、1始まりの正の連番をハイフンでつなぐ。
 - 新規 Worker ID は wkr- の後に固有の英数字9桁。既存 Worker ID と参照は保持する。Session 情報は TTJ JSON に保存しない。

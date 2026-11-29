@@ -1,6 +1,6 @@
 ---
 name: ttjcore
-description: TTJCoreでProject・Task・Ticket・Job・Run・Worker・Knowledgeを管理し、CLIやJSON-RPCでCRUD、Runの記録、statusの変更、eventの監視を行う。対象 Task・Ticket の Knowledge と Handoff の参照を含め、TTJに従う作業をLLMから進める場合に使う。
+description: TTJCoreでProject・Task・Ticket・Job・Run・Worker・Knowledgeを管理し、CLIやJSON-RPCでCRUD、Runの記録、statusの変更、eventの監視を行う。対象 Ticket・Job の作業文脈を参照し、TTJ に従う作業を LLM から進める場合に使う。
 ---
 
 # TTJCore
@@ -13,7 +13,7 @@ Core の操作では実機の `ttjcore methods` で対応 method・field を確�
 
 Core へ直接接続する。標準接続では `ttjcore ensure` で準備し、別プロファイルでは全コマンドに同じ `--home <data-dir>` を指定する。
 
-- **Ticket または Job が決まっている場合**：`ticket.snapshot` で対象レコード、親 Task、関係する Handoff と Knowledge をまとめて読む。Knowledge 本体は `Project.knowledges[]` に保管し、対象 Ticket の `knowledges[]` が参照する `active` の版だけを返す。親 Task の参照は継承しない。
+- **Ticket または Job が決まっている場合**：`ticket.snapshot` の `context` を一つの文字列配列として読み、対象レコードと照合して作業を始める。
   ```sh
   ttjcore call ticket.snapshot --params '{"id":"<ticket-id>"}'
   ```

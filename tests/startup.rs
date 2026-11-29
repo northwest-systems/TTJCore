@@ -59,32 +59,14 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
         }]}),
     );
     let before = call("ticket.snapshot", serde_json::json!({"id":"tkt-abcdef-1"}));
-    assert_eq!(before["knowledge"].as_array().unwrap().len(), 1);
-    assert_eq!(before["knowledge"][0]["record"]["id"], "first-knowledge");
     assert_eq!(
-        before["task"]["record"]["handoffs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        before["task"]["record"]["handoffs"][0]["context"],
-        "First handoff"
+        before["context"],
+        serde_json::json!(["First context", "First handoff"])
     );
     let other = call("ticket.snapshot", serde_json::json!({"id":"tkt-abcdef-2"}));
-    assert_eq!(other["knowledge"].as_array().unwrap().len(), 1);
-    assert_eq!(other["knowledge"][0]["record"]["id"], "second-knowledge");
     assert_eq!(
-        other["task"]["record"]["handoffs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        other["task"]["record"]["handoffs"][0]["context"],
-        "Second handoff"
+        other["context"],
+        serde_json::json!(["Second context", "Second handoff"])
     );
     let refused = profile.command(&["watch", "tkt-abcdef-1", "--osc7501"]);
     assert!(!refused.status.success());

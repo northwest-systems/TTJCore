@@ -91,7 +91,7 @@ Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照�
 | `<kind>.update` | `actor, reason, id, revision, patch`。Runを除く |
 | `<kind>.delete` | `actor, reason, id, revision`。Job・Runを除く |
 | `project.snapshot` | Projectの`id`。`project, tasks, timeline, knowledge, dependencies, cursor`を返す |
-| `ticket.snapshot` | Ticketの`id`。`project_id, task, ticket, job, run, cursor`を原子的に返す |
+| `ticket.snapshot` | Ticket または Job の `id`。`project_id, task, ticket, job, run, context, cursor` を原子的に返す |
 | `timeline.list` | `project`。履歴の配列を返す |
 | `status.set` | `actor, reason, id, revision, status` |
 | `task.purge` | `actor, id, revision`。終了したTaskと全配下を物理削除し要約履歴を保持 |
@@ -109,9 +109,11 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 
 `knowledge.list` に `task` または `ticket` を指定すると、作業対象に適用する `active` の Knowledge を `items` で返します。`task` は Task の `knowledges[]` が参照する項目を管理・調査用に返します。`ticket` は Ticket の `knowledges[]` が参照する項目だけが対象で、親 Task の参照は含めません。管理や履歴調査では `parent` または `project` で一覧を取得し、ID が分かる場合は `knowledge.get` を使います。
 
-`ticket.snapshot` は Ticket ID または Job ID を `id` に指定します。対象 Ticket、親 Task、Job、Job の最新 Run を単一の読み取りトランザクションで返します。Ticket ID で取得すると現在 Job、Job ID で取得すると指定した Job が返ります。`task.record.handoffs` には、その Ticket 宛ての申し送りと対象 Ticket・Job が持つ申し送りだけを含めます。Job ID で取得した場合は Ticket 共通分と対象 Job の分を返します。Task の申し送りを全件調べる場合は `task.get` を使います。
+`ticket.snapshot` は Ticket ID または Job ID を `id` に指定します。対象 Ticket、親 Task、Job、Job の最新 Run、作業文脈、監視用 `cursor` を単一の読み取りトランザクションで返します。Ticket ID で取得すると現在 Job、Job ID で取得すると指定した Job が返ります。
 
-`ticket.snapshot` の `knowledge` には、対象 Ticket の `knowledges[]` が参照する `active` の Knowledge が入ります。該当がなければ空配列を返します。
+作業文脈は `result.context` の文字列配列です。対象 Ticket の `knowledges[]` が参照する `active` の Knowledge の `content` と、対象に結びつくか対象 Ticket 宛ての Handoff を含みます。Job ID を指定した場合、申し送りは Ticket 共通分、指定 Job の分、Ticket 宛ての分が対象です。各 Handoff の `context`、`stop_position`、`blockers`、`notes` は一つの文字列にまとめます。空白だけの項目を除き、該当がなければ `[]` を返します。
+
+`ticket.snapshot` の従来の `result.knowledge` と `result.task.record.handoff`・`handoffs` は `result.context` に置き換わります。管理用のレコードは `knowledge.get`・`knowledge.list` や `task.get` で確認できます。
 
 Knowledge 本体は `Project.knowledges[]` に保管します。Ticket は `knowledges[]` に同じ Project の Knowledge ID を保持し、`ticket.create` または `ticket.update` の `patch.knowledges` で参照を指定します。空配列で解除できます。Knowledge 自身は適用先参照を持ちません。Task の `knowledges[]` は保管・管理用で、配下 Ticket へ継承しません。
 

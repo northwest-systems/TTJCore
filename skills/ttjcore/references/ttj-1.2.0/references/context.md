@@ -2,7 +2,7 @@
 
 セッション開始、通常の作業継続、担当交代で読む。
 
-- 指定 Ticket の `knowledges[]` が参照する active な Knowledge と、その Ticket に紐づくか宛てられた Handoff を一度に取得する。Knowledge 本体は `Project.knowledges[]` に保管する。
+- 一つの文字列配列 `context` を読む。指定 Ticket が参照する active な Knowledge の本文と、その Ticket に紐づくか宛てられた Handoff の内容が入る。Job を指定した場合の申し送りは、Ticket 共通分、指定 Job の分、Ticket 宛ての分が対象。
 - 親 Task の `knowledges[]` は保管・管理用であり、配下 Ticket の作業文脈へ継承しない。無関係な Ticket の文脈、未採用・置換済みの知識を自動で追加しない。
 - 対象が未確定なら Ticket を特定する。既存の作業と文脈を確認し、結果を左右する不足だけを質問する。
 - Handoff は `Task.handoffs[]` に保持する。`current_ticket_id`・`current_job_id` で対象、受け手が決まったら同じ Task の `target_ticket_id` を記録する。個別の受領は `received_by_ticket_id` で記録し、宛先があれば一致させる。
