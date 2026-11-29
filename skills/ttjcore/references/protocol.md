@@ -114,7 +114,7 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 
 `ticket.snapshot` の `knowledge` には、対象 Ticket の `knowledges[]` が参照する `active` の Knowledge が入ります。該当がなければ空配列を返します。
 
-Knowledge 本体は `Project.knowledge[]` に保管します。Ticket は `knowledges[]` に同じ Project の Knowledge ID を保持し、`ticket.create` または `ticket.update` の `patch.knowledges` で参照を指定します。空配列で解除できます。Knowledge 自身は適用先参照を持ちません。Task の `knowledges[]` は保管・管理用で、配下 Ticket へ継承しません。
+Knowledge 本体は `Project.knowledges[]` に保管します。Ticket は `knowledges[]` に同じ Project の Knowledge ID を保持し、`ticket.create` または `ticket.update` の `patch.knowledges` で参照を指定します。空配列で解除できます。Knowledge 自身は適用先参照を持ちません。Task の `knowledges[]` は保管・管理用で、配下 Ticket へ継承しません。
 
 Ticket 作成時に `worker_id` を省略すると、Core が `session_id` の所属 Worker を補完します。両方を指定した場合は、所属が一致する必要があります。保存済みの Ticket と交換文書には担当 Worker の参照も保持します。
 

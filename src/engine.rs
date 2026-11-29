@@ -208,7 +208,7 @@ impl Engine {
     pub fn record_body(&self, row: &record::Model) -> Value {
         let mut body = row.body.clone();
         let collections: &[(&str, &str)] = match row.kind.as_str() {
-            "project" => &[("knowledge", "knowledge"), ("tasks", "task")],
+            "project" => &[("knowledges", "knowledge"), ("tasks", "task")],
             "ticket" => &[("jobs", "job")],
             "job" => &[("runs", "run")],
             _ => &[],
@@ -1969,7 +1969,7 @@ impl Engine {
         }
         if let Some(mut project) = document.project {
             let tasks = std::mem::take(&mut project.tasks);
-            let knowledge = std::mem::take(&mut project.knowledge);
+            let knowledge = std::mem::take(&mut project.knowledges);
             pending.push(("project", None, document::to_value(&project), 0));
             for knowledge in knowledge {
                 pending.push((

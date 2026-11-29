@@ -1,7 +1,7 @@
 //! TTJ 1.2.0 JSON document model.
 //!
 //! A TTJ document always uses the same root schema: `protocol`, `workers[]`,
-//! `sessions[]`, the single `project` object (with `knowledge[]` and `tasks[]`)
+//! `sessions[]`, the single `project` object (with `knowledges[]` and `tasks[]`)
 //! and the root `tickets[]` (with `jobs[].runs[]`). Empty arrays and an absent
 //! `project` are omitted on output and read back as empty, so one schema covers
 //! both a single combined file and Task/Ticket split files.
@@ -171,7 +171,7 @@ pub struct Project {
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub knowledge: Vec<Knowledge>,
+    pub knowledges: Vec<Knowledge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<Task>,
 }
@@ -369,7 +369,7 @@ impl Project {
     pub fn check(&self) -> Result<()> {
         id_field("project", "Project.id", &self.id)?;
         non_empty("Project.name", &self.name)?;
-        for knowledge in &self.knowledge {
+        for knowledge in &self.knowledges {
             knowledge.check()?;
         }
         for task in &self.tasks {
@@ -712,7 +712,7 @@ impl Document {
         if let Some(project) = &self.project {
             project.check()?;
             unique(&project.id)?;
-            for knowledge in &project.knowledge {
+            for knowledge in &project.knowledges {
                 unique(&knowledge.id)?;
             }
             for task in &project.tasks {
@@ -727,7 +727,7 @@ impl Document {
             {
                 for id in references {
                     if !project
-                        .knowledge
+                        .knowledges
                         .iter()
                         .any(|knowledge| knowledge.id == *id)
                     {
@@ -960,9 +960,9 @@ mod tests {
         let document = Document::parse(&combined()).unwrap();
         assert_eq!(document.tickets[0].status, "todo");
         assert_eq!(document.project.as_ref().unwrap().tasks[0].status, "todo");
-        assert!(document.project.as_ref().unwrap().knowledge.is_empty());
+        assert!(document.project.as_ref().unwrap().knowledges.is_empty());
         let value = document.to_value();
-        assert!(value["project"].get("knowledge").is_none());
+        assert!(value["project"].get("knowledges").is_none());
         assert!(value["tickets"][0]["jobs"][1].get("runs").is_none());
         assert!(value["tickets"][0].get("depends").is_none());
         assert_eq!(Document::parse(&value).unwrap(), document);

@@ -49,7 +49,7 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
             "workers":[{"id":"wkr-abcdef-1","name":"Watcher"}],
             "sessions":[{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}],
             "project":{"id":"pj-abcdef-1","name":"Watch",
-                "knowledge":[{"id":"first-knowledge","content":"First context"},{"id":"second-knowledge","content":"Second context"},{"id":"task-knowledge","content":"Stored Task context"}],
+                "knowledges":[{"id":"first-knowledge","content":"First context"},{"id":"second-knowledge","content":"Second context"},{"id":"task-knowledge","content":"Stored Task context"}],
                 "tasks":[{"id":"tsk-abcdef-1","title":"Watch state","criteria":["Verified"],"status":"doing","knowledges":["task-knowledge"],
                     "handoffs":[{"current_ticket_id":"tkt-abcdef-1","context":"First handoff"},{"current_ticket_id":"tkt-abcdef-2","context":"Second handoff"}]}]},
             "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Verify","status":"doing","knowledges":["first-knowledge"],
@@ -308,7 +308,7 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
         "protocol":ttjcore::PROTOCOL,
         "workers":[{"id":"wkr-abcdef-1","name":"Operator"}],
         "sessions":[{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}],
-        "project":{"id":"pj-abcdef-1","name":"CLI files","knowledge":[{"id":"file-knowledge","content":"File context. Reason: verified requirement."}],"tasks":[{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"],"handoff":{"notes":["Check publication"]}}]},
+        "project":{"id":"pj-abcdef-1","name":"CLI files","knowledges":[{"id":"file-knowledge","content":"File context. Reason: verified requirement."}],"tasks":[{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"],"handoff":{"notes":["Check publication"]}}]},
         "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Prepare","knowledges":["file-knowledge"],"exclusions":["Publish"],"jobs":[{"id":"job-abcdef-1","objective":"Draft","criteria":["Checked"]}]}]
     })).unwrap();
     let source = first.0.join("source.json");

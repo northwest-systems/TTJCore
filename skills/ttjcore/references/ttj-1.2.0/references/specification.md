@@ -10,7 +10,7 @@
 - [定義] **TTJ**：担当や環境が変わっても、作業・申し送り・知識を安全に継続する規格。
   - [任意] 単一主体・複数主体の分担・担当引き継ぎ・長寿命 Task の継続運用に使う。
   - [必須] 必要な情報を一度だけ記録する。
-  - [必須] **Task / Ticket 分離構造の単一 JSON スキーマと配列・単一オブジェクトの原則**：0〜複数があり得る項目（`workers`, `sessions`, `knowledge`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。JSON 文書のルートオブジェクトは `protocol`（`"TTJ/1.2.0"`、必須）・`workers`・`sessions`・`project`・`tickets` の5キーのみで構成し、Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledge[]`・`project.tasks[].handoffs`。`Task` の中に `tickets` は持たない）、Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離・統一する。各 `Ticket` は所属する親 Task を `task_id`（`tsk-*`、必須）で参照し、`Ticket.jobs` には ID 文字列配列ではなく `Job` オブジェクトの実体を実行順に格納する（親要素の内側に配置される `Task.project`・`Handoff.task_id` 等の逆参照は持たない）。
+  - [必須] **Task / Ticket 分離構造の単一 JSON スキーマと配列・単一オブジェクトの原則**：0〜複数があり得る項目（`workers`, `sessions`, `knowledges`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。JSON 文書のルートオブジェクトは `protocol`（`"TTJ/1.2.0"`、必須）・`workers`・`sessions`・`project`・`tickets` の5キーのみで構成し、Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledges[]`・`project.tasks[].handoffs`。`Task` の中に `tickets` は持たない）、Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離・統一する。各 `Ticket` は所属する親 Task を `task_id`（`tsk-*`、必須）で参照し、`Ticket.jobs` には ID 文字列配列ではなく `Job` オブジェクトの実体を実行順に格納する（親要素の内側に配置される `Task.project`・`Handoff.task_id` 等の逆参照は持たない）。
   - [必須] **空配列・未記載項目の省略規則とファイル分割**：すべての配列フィールドは、空配列 `[]`・1要素 `[ {...} ]`・複数要素 `[ {...}, {...} ]` のいずれも許容し、空配列 `[]` の場合はそのフィールドの記載自体を省略できる（省略時は空配列 `[]` として扱う）。また、単一オブジェクトの `project` も Ticket 分割ファイル等で記載しない場合は省略できる。これにより、100% 同一のルート JSON スキーマのまま、Task 側の管理ファイル（`protocol` と単一オブジェクト `project` 等のみを記載し `tickets` は省略）と、チケット単位の分割ファイル（`protocol` と `tickets` のみを記載し `project` 等は省略）にファイルを分けてチケット単位で排他操作する運用と、1ファイルにまとめる運用の双方を統一的に扱える。
   - [禁止] 不要な分類・専用の型・重複記入・不要な状態機械を増やす。
   - [禁止] 特定の Agent・Bot・オーケストレーター実装への依存を TTJ へ組み込む。
@@ -40,7 +40,7 @@
   - [定義] 同じ Worker が複数の Session を持て、各 Session を個別に識別できる。
   - [禁止] Session の終了・切断・変更によって既存 Ticket の `worker_id` や `session_id` を書き換える。
 - [定義] **Project**：作業と長期知識を保持する継続的な領域。
-  - [必須] ルートの単一オブジェクト `project` として `id`（接頭辞 `pj-`）と意味の分かる `name` で識別する（任意で `knowledge[]`・`tasks[]` を保持し、Ticket 分割ファイル等で記載しない場合は `project` 自体を省略可）。
+  - [必須] ルートの単一オブジェクト `project` として `id`（接頭辞 `pj-`）と意味の分かる `name` で識別する（任意で `knowledges[]`・`tasks[]` を保持し、Ticket 分割ファイル等で記載しない場合は `project` 自体を省略可）。
   - [例] リポジトリ1つは粒度の目安。
   - [任意] リポジトリなし、または複数リポジトリを含む領域として運用する。
   - [禁止] Task の終了・削除に連動して長期知識を失わせる。
@@ -82,7 +82,7 @@
   - [任意] 上記7種以外の他レコード（知識・監査記録等）の ID 形式・発行方法・保存先は運用で決める。
   - [禁止] 同じ ID を複数のレコードへ割り当てる、または Project・Task・Ticket・Job・Run・Worker・Session に指定外の ID 形式・接頭辞を使う。
 - [定義] **記入形式**：各階層は単一ルートスキーマの中でそれぞれ必要な情報だけを持つ。
-  - [必須] 単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledge[]`・`project.tasks[].handoffs`）とルート直下の `tickets[].jobs[].runs[]`（各 `Ticket` に `task_id` 必須）の分離スキーマに従う（ルートの `project` を配列 `projects` にしたり、`Task` の内側に `tickets` を置いたり、ルート直下に `tasks`・`jobs`・`runs`・`handoff`・`knowledge` を置いたり、`Ticket.jobs` を ID 文字列配列にして実体を外に出したりしない）。
+  - [必須] 単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledges[]`・`project.tasks[].handoffs`）とルート直下の `tickets[].jobs[].runs[]`（各 `Ticket` に `task_id` 必須）の分離スキーマに従う（ルートの `project` を配列 `projects` にしたり、`Task` の内側に `tickets` を置いたり、ルート直下に `tasks`・`jobs`・`runs`・`handoff`・`knowledges` を置いたり、`Ticket.jobs` を ID 文字列配列にして実体を外に出したりしない）。
   - [禁止] 共通化のために全階層へ同じ項目を追加する。
   - [定義] フィールドと記入例およびファイル分割時のサンプルは [JSON参照形式](json-format.md) に、代表的な場面ごとの状態遷移とサンプルパターンは [代表ユースケースとサンプルパターン](use-cases.md) に示す。
 
@@ -248,7 +248,7 @@
 - [必須] **Task 完了**：Task の `criteria` を満たし、未解決の必須成果物がない。
   - [必須] Ticket が1件以上あり、すべて終端状態。
   - [必須] 中止 Job・中止 Ticket や差し戻し結果で未達となった必須範囲を解決するか、単一 Owner（または権限を持つ主体）が理由付きで除外する。
-  - [必須] Task 完了時に Task 所属の揮発性 `Handoff` を消去し、恒久的に再利用する知見のみを `Project.knowledge` へ昇格させる。
+  - [必須] Task 完了時に Task 所属の揮発性 `Handoff` を消去し、恒久的に再利用する知見のみを `Project.knowledges` へ昇格させる。
   - [禁止] Ticket の処理終了や完了 Ticket 数だけを目標達成の証拠にする。
 - [必須] **Task・Ticket の中止**：未終端の子孫を同時に `canceled` にし、Ticket では中止理由（`cancel_reason`）を必須記録する。
   - [必須] 終端済みの子を保持し、実行中の Run があれば閉鎖して停止を要求する。
@@ -351,7 +351,7 @@
   - [必須] Task への参照権限を持つ複数の Session が同時に閲覧できる。
   - [必須] 閲覧権限と実行権限を厳格に分離し、Handoff を閲覧できることを Ticket の実行権限と同一視しない。
   - [禁止] Handoff 自体にコマンド実行機能や状態遷移を直接引き起こす機能を持たせる。
-  - [定義] **揮発性と Task 完了時の消去**：Handoff は正本から得られる現在状況の要約表示と揮発性の補足キャッシュであり、正式な監査履歴・成果物・再開条件の正本としない。Task が完了（`completed`）した時点で揮発性 Handoff は消去し、恒久的に再利用すべき知見のみを `Project.knowledge` へ昇格させる。
+  - [定義] **揮発性と Task 完了時の消去**：Handoff は正本から得られる現在状況の要約表示と揮発性の補足キャッシュであり、正式な監査履歴・成果物・再開条件の正本としない。Task が完了（`completed`）した時点で揮発性 Handoff は消去し、恒久的に再利用すべき知見のみを `Project.knowledges` へ昇格させる。
   - [必須] Handoff は必要に応じて再生成・破棄でき、Handoff が消失しても Task の状態、Ticket の履歴、Job の達成結果、Ticket の中止理由、Artifact、正本 `resume`、Run 履歴（`wait` 含む）、管理履歴は失われず、正本のみから再開判断と Handoff 再生成を行える。
   - [必須] Task 内の無関係な Ticket の並列実行を Handoff によって遮ったり直列化したりしない。
   - [禁止] 閉じた旧 `Run.id` や権限のない Session から Handoff を上書きする。
@@ -359,9 +359,9 @@
 
 ### 9.2. Project の長期知識
 
-- [定義] **長期知識**：Project の `knowledge` に再利用する内容と根拠を保持する。
+- [定義] **長期知識**：Project の `knowledges` に再利用する内容と根拠を保持する。
   - [必須] `content` に残す内容と、その根拠・判断理由・出典をまとめる。独立した `basis` は持たない。
-  - [必須] Knowledge 本体は `Project.knowledge[]` に保管し、Ticket の `knowledges[]` に同じ Project の Knowledge ID を指定する。Knowledge 自身は適用先参照を持たない。
+  - [必須] Knowledge 本体は `Project.knowledges[]` に保管し、Ticket の `knowledges[]` に同じ Project の Knowledge ID を指定する。Knowledge 自身は適用先参照を持たない。
   - [任意] Task の `knowledges[]` に保管用の参照を保持できる。配下 Ticket へ継承・自動配布しない。
   - [必須] セッション開始、通常の作業継続、担当交代では、指定された Ticket の `knowledges[]` が参照する `active` の Knowledge と、その Ticket に紐づくか宛てられた Handoff だけを一度に渡す。既存の Task 紐づけは保管するが、配下 Ticket へ自動展開しない。Ticket から参照されない項目や Task にだけ紐づく項目は管理・個別参照で確認できる。
   - [例] 未記載の事実・暗黙のルール・過去の判断・将来の展望。

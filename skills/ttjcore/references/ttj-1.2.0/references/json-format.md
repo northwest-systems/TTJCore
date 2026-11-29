@@ -2,14 +2,14 @@
 
 - [定義] 以下は項目ごとの記入方法と例であり、ラベルはその行だけに適用する。
 - [必須] 作業規則は [規格本文](specification.md) に従う。
-- [必須] **配列と単一オブジェクトの原則、およびルートスキーマ構造（`project.tasks[]` とルート `tickets[].jobs[].runs[]` の分離スキーマ）**：0〜複数があり得る項目（`workers`, `sessions`, `knowledge`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列（空配列 `[]`・1件・複数件すべて許容、空配列時は記載省略可）とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。すべての TTJ JSON 文書は以下の単一ルートスキーマに統一する。ルート直下に `tasks`・`jobs`・`runs`・`handoff`・`knowledge` 等を直接配置する抜粋フラット形式や、ルートの `project` を配列 `projects` にする構造、`Task` の内側に `tickets` をネストする構造、または `Ticket.jobs` を ID 文字列配列にして `Job` 実体を外に出す二重管理は行わない。
+- [必須] **配列と単一オブジェクトの原則、およびルートスキーマ構造（`project.tasks[]` とルート `tickets[].jobs[].runs[]` の分離スキーマ）**：0〜複数があり得る項目（`workers`, `sessions`, `knowledges`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列（空配列 `[]`・1件・複数件すべて許容、空配列時は記載省略可）とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。すべての TTJ JSON 文書は以下の単一ルートスキーマに統一する。ルート直下に `tasks`・`jobs`・`runs`・`handoff`・`knowledges` 等を直接配置する抜粋フラット形式や、ルートの `project` を配列 `projects` にする構造、`Task` の内側に `tickets` をネストする構造、または `Ticket.jobs` を ID 文字列配列にして `Job` 実体を外に出す二重管理は行わない。
   - [必須] **Root オブジェクトのキー（以下の5つのみ。配列はいずれも空配列時は記載省略可、単一オブジェクト `project` も未記載時は省略可）**：
     - `protocol`: `"TTJ/1.2.0"`（必須）
     - `workers`: `array<Worker>`（0〜複数あり得るため配列、空配列時は省略可）
     - `sessions`: `array<Session>`（0〜複数あり得るため配列、空配列時は省略可）
-    - `project`: `Project`（1つに定まっているため単一オブジェクト。Ticket 分割ファイル等で記載しない場合は省略可。内部に `id`, `name`, `knowledge[]`, `tasks[]`（および `tasks[].handoffs`）を持ち、`Task` の中に `tickets` は持たない）
+    - `project`: `Project`（1つに定まっているため単一オブジェクト。Ticket 分割ファイル等で記載しない場合は省略可。内部に `id`, `name`, `knowledges[]`, `tasks[]`（および `tasks[].handoffs`）を持ち、`Task` の中に `tickets` は持たない）
     - `tickets`: `array<Ticket>`（0〜複数あり得るため配列、空配列時は省略可。各 `Ticket` は親 Task を指す `task_id` を必須とし、内部に `jobs[].runs[]` を持つ）
-  - [必須] **階層の責務と逆参照の整理**：Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledge[]`・`project.tasks[].handoffs`）で構成し、親要素の内側に置かれる `Task.project`・`Handoff.task_id` 等の逆参照や `Task` 内の `tickets`・`jobs` は持たない。Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離し、各 `Ticket` が必ず `task_id`（`tsk-*`）で親 Task を参照する（`Job` や `Run` は親の内側に置かれるため逆参照を持たない）。
+  - [必須] **階層の責務と逆参照の整理**：Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledges[]`・`project.tasks[].handoffs`）で構成し、親要素の内側に置かれる `Task.project`・`Handoff.task_id` 等の逆参照や `Task` 内の `tickets`・`jobs` は持たない。Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離し、各 `Ticket` が必ず `task_id`（`tsk-*`）で親 Task を参照する（`Job` や `Run` は親の内側に置かれるため逆参照を持たない）。
 - [必須] **省略規則と単一スキーマでのファイル分割**：すべての配列フィールドは、空配列 `[]`・1要素 `[ {...} ]`・複数要素 `[ {...}, {...} ]` のいずれも許容し、空配列 `[]` の場合はそのフィールドの記載自体を省略できる（省略時は空配列 `[]` として扱う）。また、単一オブジェクトの `project` も Ticket 分割ファイル等で記載しない場合は省略できる。この規則により、**100% 同一のルート JSON スキーマ** のまま、チケット単位で別ファイルに分けて排他操作する運用と1ファイルにまとめる運用の双方を扱える。
   - [定義] **Task 側のファイル（Project / Task 管理ファイル）**：`protocol` と単一オブジェクト `project`（必要に応じて `workers`, `sessions`）のみを記載し、`tickets` は空配列として省略するため、`tickets` や `jobs` の記載は一切不要となる。
   - [定義] **Ticket 側のファイル（チケット単位の分割ファイル）**：`protocol` と `tickets`（内部に `jobs[].runs[]`）のみを記載し、`project`, `workers`, `sessions` は省略する。各 Ticket は `task_id` で親 Task に紐づく。
@@ -68,7 +68,7 @@
 
 - [必須] `id: string`：Project を一意に参照する自動採番 ID（`pj-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `name: string`：何の領域か分かる名前（ID は自動採番とし、人間が判別しやすい名称は `name` に記載する）。
-- [任意] `knowledge: array<Knowledge>`：長期知識の配列（空配列時は省略可）。
+- [任意] `knowledges: array<Knowledge>`：長期知識の配列（空配列時は省略可）。
 - [任意] `tasks: array<Task>`：Project に属する Task の配列（空配列時は省略可）。
 - [任意] リポジトリ等の追加情報は必要な場合だけ保持する。
 
@@ -665,10 +665,10 @@
 }
 ```
 
-## 11. 長期知識（`project.knowledge[]` の要素）
+## 11. 長期知識（`project.knowledges[]` の要素）
 
-- [任意] Project の `knowledge`（`project.knowledge[]`、空配列時は省略可）に再利用する知見を残す。
-- [必須] Knowledge 本体は `Project.knowledge[]` に保管する。Knowledge は適用先参照を持たず、Ticket の `knowledges[]` が同じ Project の Knowledge ID を参照する。
+- [任意] Project の `knowledges`（`project.knowledges[]`、空配列時は省略可）に再利用する知見を残す。
+- [必須] Knowledge 本体は `Project.knowledges[]` に保管する。Knowledge は適用先参照を持たず、Ticket の `knowledges[]` が同じ Project の Knowledge ID を参照する。
 - [必須] 記録する場合は `content: string` に内容と根拠・判断理由・出典をまとめる。独立した `basis` は持たない。
 - [必須] 元の Task・Ticket がなくても内容と判断経緯を理解できる。
 - [必須] 知識は `id` で識別し、採用状態と変更履歴を保持する。
@@ -686,7 +686,7 @@
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "勉強会の運営",
-    "knowledge": [
+    "knowledges": [
       {
         "id": "invitation-short-form",
         "status": "supersed",
@@ -737,7 +737,7 @@ Knowledge 本体を複製せず、Ticket の `knowledges[]` に ID を記載す�
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "案内の運営",
-    "knowledge": [
+    "knowledges": [
       {
         "id": "notice-rule",
         "content": "案内には日時・会場・申込先を記載する。理由: 参加者が案内だけで判断できるようにする。"

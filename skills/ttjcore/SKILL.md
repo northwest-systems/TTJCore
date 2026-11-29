@@ -15,7 +15,7 @@ Coreの利用契約は[protocol](references/protocol.md)を読む。接続・met
 
 Core へ直接接続する。標準接続では `ttjcore ensure` で準備し、別プロファイルでは全コマンドに同じ `--home <data-dir>` を指定する。
 
-- **Ticket または Job が決まっている場合**：`ticket.snapshot` で対象レコード、親 Task、関係する Handoff と Knowledge をまとめて読む。Knowledge 本体は `Project.knowledge[]` に保管し、対象 Ticket の `knowledges[]` が参照する `active` の版だけを返す。親 Task の参照は継承しない。
+- **Ticket または Job が決まっている場合**：`ticket.snapshot` で対象レコード、親 Task、関係する Handoff と Knowledge をまとめて読む。Knowledge 本体は `Project.knowledges[]` に保管し、対象 Ticket の `knowledges[]` が参照する `active` の版だけを返す。親 Task の参照は継承しない。
   ```sh
   ttjcore call ticket.snapshot --params '{"id":"<ticket-id>"}'
   ```

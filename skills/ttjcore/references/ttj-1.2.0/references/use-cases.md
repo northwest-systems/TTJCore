@@ -2,7 +2,7 @@
 
 本文書は、[規格本文](specification.md) および [JSON参照形式](json-format.md) を実運用へ適用する際に迷いやすい代表的な **10場面（UC-01〜UC-10）** について、**「どのような場面か（シナリオ）」「規格上のポイント（どの状態・フィールドを使うか）」「サンプル JSON パターン」** をまとめた実践リファレンスである。
 
-すべての JSON サンプルは TTJ 1.2.0 の配列・単一オブジェクト原則と単一ルートスキーマ（0〜複数があり得る項目のみ配列とし、1つだけに定まっている項目は単一オブジェクトとする原則に基づき、ルートキーは `protocol: "TTJ/1.2.0"` と `workers`・`sessions`・`project`（単一オブジェクト）・`tickets` の5つのみ、Project / Task 階層は `project.tasks[]` および `project.knowledge[]`・`project.tasks[].handoffs`、Ticket 以下の階層はルート直下の `tickets[].jobs[].runs[]` で各 `Ticket` に親 `task_id` 必須）と[規格本文の ID 形式](specification.md)に従う。一部の例には、互換読み込みの対象となる旧形式の Worker・Session ID を使用している。空配列 `[]` および未記載の単一オブジェクト `project` は記載自体を省略できる規則により、1ファイルに `project` と `tickets` を両方記載するパターンと、Task 側のファイル（`project.tasks[]` のみで `tickets` / `jobs` の記載なし）と Ticket 側のファイル（`tickets[].jobs[].runs[]` のみで `task_id` 付き）に分割して排他操作するパターンの双方を100%同一スキーマで表現できる。
+すべての JSON サンプルは TTJ 1.2.0 の配列・単一オブジェクト原則と単一ルートスキーマ（0〜複数があり得る項目のみ配列とし、1つだけに定まっている項目は単一オブジェクトとする原則に基づき、ルートキーは `protocol: "TTJ/1.2.0"` と `workers`・`sessions`・`project`（単一オブジェクト）・`tickets` の5つのみ、Project / Task 階層は `project.tasks[]` および `project.knowledges[]`・`project.tasks[].handoffs`、Ticket 以下の階層はルート直下の `tickets[].jobs[].runs[]` で各 `Ticket` に親 `task_id` 必須）と[規格本文の ID 形式](specification.md)に従う。一部の例には、互換読み込みの対象となる旧形式の Worker・Session ID を使用している。空配列 `[]` および未記載の単一オブジェクト `project` は記載自体を省略できる規則により、1ファイルに `project` と `tickets` を両方記載するパターンと、Task 側のファイル（`project.tasks[]` のみで `tickets` / `jobs` の記載なし）と Ticket 側のファイル（`tickets[].jobs[].runs[]` のみで `task_id` 付き）に分割して排他操作するパターンの双方を100%同一スキーマで表現できる。
 
 ---
 
@@ -1052,12 +1052,12 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 ## UC-07: Task 所属の揮発性 Handoff による引き継ぎ
 
 ### どのような場面か（シナリオ）
-作業途中の文脈・停止位置・注意点を `Task` 内側の揮発性の申し送り配列 `handoffs`（`project.tasks[].handoffs`）に記録して後続 Session や他メンバーが状況を把握できるようにし、Task 完了時には揮発性 Handoff を破棄・消去して、今後再利用すべき長期知見だけを `Project.knowledge`（`project.knowledge[]`）へ昇格させるシナリオ。
+作業途中の文脈・停止位置・注意点を `Task` 内側の揮発性の申し送り配列 `handoffs`（`project.tasks[].handoffs`）に記録して後続 Session や他メンバーが状況を把握できるようにし、Task 完了時には揮発性 Handoff を破棄・消去して、今後再利用すべき長期知見だけを `Project.knowledges`（`project.knowledges[]`）へ昇格させるシナリオ。
 
 ### 規格上のポイント（どの状態・フィールドを使うか）
 - **Task 内側の揮発性申し送り一覧**：`Task.handoffs` に複数の申し送りを保持する（`Task` の内側に配置されるため `Handoff.task_id` は持たない）。
 - **閲覧権限と実行権限の分離**：Handoff は Task 参照権限を持つ複数 Session から閲覧できるが、Handoff を閲覧できることは Ticket の実行権限を意味しない（禁止事項 #11）。
-- **正本保存の原則と Task 完了時の揮発・消去**：再開に必須の条件（`resume`, `Run.wait`, `cancel_reason`, `artifacts`）は必ず永続正本側に保存し、Handoff を正式履歴の正本にしてはならない（禁止事項 #15）。Task 完了時に `handoff` スロットを消去しても正式履歴は一切失われず、再利用する恒久知見のみを選別して `Project.knowledge`（`status: "active"`）へ記録する。
+- **正本保存の原則と Task 完了時の揮発・消去**：再開に必須の条件（`resume`, `Run.wait`, `cancel_reason`, `artifacts`）は必ず永続正本側に保存し、Handoff を正式履歴の正本にしてはならない（禁止事項 #15）。Task 完了時に `handoff` スロットを消去しても正式履歴は一切失われず、再利用する恒久知見のみを選別して `Project.knowledges`（`status: "active"`）へ記録する。
 
 ### サンプル JSON パターン
 
@@ -1174,7 +1174,7 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 }
 ```
 
-#### パターン 7-B：Task 完了後（揮発性 Handoff 消去後）の永続正本と `Project.knowledge` への知見昇格
+#### パターン 7-B：Task 完了後（揮発性 Handoff 消去後）の永続正本と `Project.knowledges` への知見昇格
 
 ```json
 {
@@ -1182,7 +1182,7 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
-    "knowledge": [
+    "knowledges": [
       {
         "id": "cache-ttl-guideline",
         "status": "active",
@@ -1613,11 +1613,11 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
 作成・レビュー差し戻し・修正・再レビューを経て複数の Ticket が作られた長寿命 `Task` が目標を達成して完了する際、終了済み旧 Ticket のアーカイブ・折りたたみ、揮発性 Handoff の消去、および Task 完了判定を行ってクリーンな終了状態にするシナリオ。
 
 ### 規格上のポイント（どの状態・フィールドを使うか）
-- **終了済み旧 Ticket の即時アーカイブ・折りたたみ**：各 Ticket は終了（`completed` / `canceled`）時点で成果（`artifacts`）・結果（`result`）・中止理由（`cancel_reason`）を永続化する。次 Ticket が未作成でも終了済み Ticket は即座にアーカイブ・折りたたみ可能とする（[規格本文](specification.md) 第4節・第6節）。チケット単位でファイルを分割している場合は、終了済み Ticket ファイルをアーカイブ移動し、Task 側のファイルには `project.tasks[]` と昇格した `project.knowledge[]` のみをクリーンに保持できる。
+- **終了済み旧 Ticket の即時アーカイブ・折りたたみ**：各 Ticket は終了（`completed` / `canceled`）時点で成果（`artifacts`）・結果（`result`）・中止理由（`cancel_reason`）を永続化する。次 Ticket が未作成でも終了済み Ticket は即座にアーカイブ・折りたたみ可能とする（[規格本文](specification.md) 第4節・第6節）。チケット単位でファイルを分割している場合は、終了済み Ticket ファイルをアーカイブ移動し、Task 側のファイルには `project.tasks[]` と昇格した `project.knowledges[]` のみをクリーンに保持できる。
 - **Ticket 肥大化対策と Task 完了判定**：
   - `refs`（`fixes`, `derived_from`, `rerun_of`, `related`）によって「初稿 → 差し戻しレビュー → 修正 → 承認レビュー」の系列を構造化し、終了済み旧 Ticket を折りたたんで管理負荷を抑える。
   - **完了 Ticket 数だけで Task の達成率や完了を決めてはならない**（[規格本文](specification.md) 第2節・第6節）。`task_id` で紐づく全 Ticket が終端状態であり、差し戻しや中止で未達だった必須範囲が後続 Ticket で解決され、`Task.criteria` をすべて満たしていることを確認して `Task.status: "completed"` とする。
-- **揮発性 Handoff の消去と長期知識の分離**：Task 完了時には全 Run が終了確定済みとなり、Task 内の揮発性 `handoff` スロットは長期記憶として残さず消去（省略）する。将来再利用する恒久知見のみを `Project.knowledge`（`status: "active"`、旧知識の置換時は旧記録を `"supersed"` にして `supersedes` で参照）に昇格させて保持する。
+- **揮発性 Handoff の消去と長期知識の分離**：Task 完了時には全 Run が終了確定済みとなり、Task 内の揮発性 `handoff` スロットは長期記憶として残さず消去（省略）する。将来再利用する恒久知見のみを `Project.knowledges`（`status: "active"`、旧知識の置換時は旧記録を `"supersed"` にして `supersedes` で参照）に昇格させて保持する。
 
 ### サンプル JSON パターン
 
@@ -1627,7 +1627,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "API基盤開発",
-    "knowledge": [
+    "knowledges": [
       {
         "id": "security-policy-v0-rule",
         "status": "supersed",
