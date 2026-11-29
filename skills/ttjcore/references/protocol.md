@@ -141,7 +141,7 @@ Ticketの作成paramsの例:
 
 変更には actor・reason が必要です。担当 Worker の actor は [worker_id] です。Ticket・Job は Run なしでも更新でき、run を渡す場合は現在の有効 Run を検証します。担当外 Worker や閉じた Run の更新を拒否します。
 
-管理経路は`mode:"management"`を明示し、actorに許可された管理主体を1件指定します。許可主体はCore起動時の`TTJCORE_MANAGEMENT_ACTORS`（JSON string配列）で設定し、既定では管理権限を付与しません。例えばPowerShellでは`$env:TTJCORE_MANAGEMENT_ACTORS = '["operator"]'`を設定してCoreを起動します。設定変更時はCoreを再起動します。ライブラリでは`Store::with_management_actors`で同じ許可主体を設定できます。認証は規格どおり外部環境の責務で、Core profileのIPC credentialは信頼された呼び出し元だけに渡し、gatewayは認証済み主体をactorへ対応付けます。modeや任意のactor名の指定だけでは管理権限を得られません。管理経路では実行元を表す`run`を受け付けません。
+管理経路では `mode:"management"` を明示し、操作ごとに許可された主体を `actor` に1件指定します。許可主体は Core 起動時の `TTJCORE_MANAGEMENT_ACTORS`（JSON 文字列配列）で設定し、既定では管理権限を付与しません。例えば PowerShell では `$env:TTJCORE_MANAGEMENT_ACTORS = '["operator-a","operator-b"]'` を設定して Core を起動します。設定変更時はCoreを再起動します。ライブラリでは`Store::with_management_actors`で同じ許可主体を設定できます。認証は規格どおり外部環境の責務で、Core profileのIPC credentialは信頼された呼び出し元だけに渡し、gatewayは認証済み主体をactorへ対応付けます。modeや任意のactor名の指定だけでは管理権限を得られません。管理経路では実行元を表す`run`を受け付けません。
 
 Task の範囲・期限、Ticket の depends の変更と document.import は管理経路を使います。task.purge は reason を省略でき、削除操作として自動記録します。再送には同じ operation と request を指定し、同じ結果を返します。内容が異なる再送と、物理削除後に失効した操作は conflict になります。
 
@@ -189,7 +189,7 @@ Job・Taskをcompletedにするには、status.setに`criteria_met:true`と確�
 | release:true | pausedを解除する際に指定 |
 | resolved:true | waiting・blockedの原因を解消したことを確認して指定 |
 | criteria_met:true, result | Job・Taskをcompletedにする際に指定 |
-| mode: execution（省略可） | Run の有無にかかわらず担当 Worker が Ticket・Job を更新する。actor は [worker_id]。Task の最終確定は管理者が行う |
+| mode: execution（省略可） | Run の有無にかかわらず担当 Worker が Ticket・Job を更新する。actor は [worker_id]。Task の最終確定は認可された主体が管理経路で行う |
 | run | mode: execution で使う有効な Run。終了・失効した Run は使用不可 |
 | retry_of, safety | run.startで再試行する場合の閉じた元Runと停止・安全確認内容。Ticket内に過去Runがある開始ではsafetyが必要 |
 
