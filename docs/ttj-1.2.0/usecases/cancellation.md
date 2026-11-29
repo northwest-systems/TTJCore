@@ -37,12 +37,12 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
       "id": "tkt-8b9c0d1e-1",
       "task_id": "tsk-e5f6a7b8-6",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "プレビュー環境を構築し疎通を確認する",
+      "title": "プレビュー環境を構築し疎通を確認する",
       "status": "completed",
       "jobs": [
         {
           "id": "job-8b9c0d1e-1",
-          "objective": "プレビュー用コンテナを起動する",
+          "title": "プレビュー用コンテナを起動する",
           "criteria": [
             "コンテナがRunning状態である"
           ],
@@ -59,7 +59,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
         },
         {
           "id": "job-8b9c0d1e-2",
-          "objective": "旧形式のデモ用シードデータを投入する",
+          "title": "旧形式のデモ用シードデータを投入する",
           "criteria": [
             "シードデータが投入されている"
           ],
@@ -76,7 +76,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
         },
         {
           "id": "job-8b9c0d1e-3",
-          "objective": "プレビュー環境のヘルスチェックを実行する",
+          "title": "プレビュー環境のヘルスチェックを実行する",
           "criteria": [
             "/healthz が 200 OK を返す"
           ],
@@ -121,7 +121,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
       "id": "tkt-8b9c0d1e-2",
       "task_id": "tsk-e5f6a7b8-7",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "CSVフォーマット仕様を策定する",
+      "title": "CSVフォーマット仕様を策定する",
       "status": "completed",
       "artifacts": [
         "docs/csv-spec.md"
@@ -129,7 +129,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
       "jobs": [
         {
           "id": "job-8b9c0d1e-4",
-          "objective": "CSVフォーマット仕様書を作成する",
+          "title": "CSVフォーマット仕様書を作成する",
           "criteria": [
             "docs/csv-spec.md が作成されている"
           ],
@@ -150,13 +150,13 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
       "id": "tkt-8b9c0d1e-3",
       "task_id": "tsk-e5f6a7b8-7",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "CSV出力バッチを実装する",
+      "title": "CSV出力バッチを実装する",
       "status": "canceled",
       "cancel_reason": "製品ロードマップ変更により旧CSVエクスポート機能の開発自体が中止（tsk-e5f6a7b8-7 canceled）となったため。",
       "jobs": [
         {
           "id": "job-8b9c0d1e-5",
-          "objective": "CSV出力バッチを実装する",
+          "title": "CSV出力バッチを実装する",
           "criteria": [
             "バッチ処理コードがビルドを通過する"
           ],
@@ -173,7 +173,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
         },
         {
           "id": "job-8b9c0d1e-6",
-          "objective": "CSV出力バッチを検証する",
+          "title": "CSV出力バッチを検証する",
           "criteria": [
             "検証テストが全件成功する"
           ],

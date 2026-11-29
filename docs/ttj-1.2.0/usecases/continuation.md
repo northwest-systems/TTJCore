@@ -35,12 +35,12 @@
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-01234abcd",
-      "objective": "案内を作成して検証する",
+      "title": "案内を作成して検証する",
       "status": "doing",
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
-          "objective": "案内を作成する",
+          "title": "案内を作成する",
           "criteria": [
             "草稿が保存されている"
           ],
@@ -52,7 +52,7 @@
         },
         {
           "id": "job-1a2b3c4d-2",
-          "objective": "案内を原本と照合する",
+          "title": "案内を原本と照合する",
           "criteria": [
             "必要事項が原本と一致する"
           ],

@@ -76,7 +76,7 @@
       "id": "tkt-7a8b9c0d-1",
       "task_id": "tsk-e5f6a7b8-5",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "キャッシュTTL設定を調整してP99レイテンシを改善する",
+      "title": "キャッシュTTL設定を調整してP99レイテンシを改善する",
       "status": "doing",
       "artifacts": [
         "configs/cache-ttl-v2.yaml"
@@ -84,7 +84,7 @@
       "jobs": [
         {
           "id": "job-7a8b9c0d-1",
-          "objective": "キャッシュTTL設定ファイルを更新する",
+          "title": "キャッシュTTL設定ファイルを更新する",
           "criteria": [
             "configs/cache-ttl-v2.yaml が保存されている"
           ],
@@ -101,7 +101,7 @@
         },
         {
           "id": "job-7a8b9c0d-2",
-          "objective": "ベンチマーク計測を実行しP99レイテンシを確認する",
+          "title": "ベンチマーク計測を実行しP99レイテンシを確認する",
           "criteria": [
             "ベンチマークレポートでP99 50ms以下が確認されている"
           ],
@@ -150,7 +150,7 @@
       "id": "tkt-7a8b9c0d-1",
       "task_id": "tsk-e5f6a7b8-5",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "キャッシュTTL設定を調整してP99レイテンシを改善する",
+      "title": "キャッシュTTL設定を調整してP99レイテンシを改善する",
       "status": "completed",
       "artifacts": [
         "configs/cache-ttl-v2.yaml",
@@ -159,7 +159,7 @@
       "jobs": [
         {
           "id": "job-7a8b9c0d-1",
-          "objective": "キャッシュTTL設定ファイルを更新する",
+          "title": "キャッシュTTL設定ファイルを更新する",
           "criteria": [
             "configs/cache-ttl-v2.yaml が保存されている"
           ],
@@ -176,7 +176,7 @@
         },
         {
           "id": "job-7a8b9c0d-2",
-          "objective": "ベンチマーク計測を実行しP99レイテンシを確認する",
+          "title": "ベンチマーク計測を実行しP99レイテンシを確認する",
           "criteria": [
             "ベンチマークレポートでP99 50ms以下が確認されている"
           ],

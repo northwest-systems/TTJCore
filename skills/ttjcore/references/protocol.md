@@ -64,8 +64,8 @@ Project → Task → Ticket → Job の階層を持ち、Run は Job、Knowledge
 | Worker | name | id |
 | Project | name | id |
 | Task | title, criteria。params.parentにProject ID | id, deadline, resume, handoffs, knowledges |
-| Ticket | task_id, worker_id, objective | id, jobs, exclusions, depends, refs, knowledges, artifacts, resume |
-| Job | objective, criteria | id, instructions |
+| Ticket | task_id, worker_id, title | id, jobs, exclusions, depends, refs, knowledges, artifacts, resume |
+| Job | title, criteria | id, instructions |
 | Knowledge | content。params.parentにProject ID | id, supersedes |
 
 Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照結果でもJobオブジェクト配列を返し、各Jobの`runs`にRunを内包します。Ticket の担当 Worker と作業定義は確定後に固定します。Job 列は作成時に固定します。会話の再開やセッションの引き継ぎだけで Ticket・Job を再作成しません。
@@ -136,7 +136,7 @@ Ticket 作成時は存在する Worker の worker_id を必須指定します。
 Ticketの作成paramsの例:
 
 ```json
-{"actor":["operator"],"reason":"作業計画を登録する","operation":"example-ticket-create","record":{"task_id":"<task-id>","worker_id":"<worker-id>","objective":"案内を完成させる","jobs":[{"objective":"案内を書く","criteria":["必要事項がある"]},{"objective":"GitHubでreviewする","criteria":["review結果がある"],"display":{"icon":"github"}}]}}
+{"actor":["operator"],"reason":"作業計画を登録する","operation":"example-ticket-create","record":{"task_id":"<task-id>","worker_id":"<worker-id>","title":"案内を完成させる","jobs":[{"title":"案内を書く","criteria":["必要事項がある"]},{"title":"GitHubでreviewする","criteria":["review結果がある"],"display":{"icon":"github"}}]}}
 ```
 
 変更には actor・reason が必要です。担当 Worker の actor は [worker_id] です。Ticket・Job は Run なしでも更新でき、run を渡す場合は現在の有効 Run を検証します。担当外 Worker や閉じた Run の更新を拒否します。
@@ -168,7 +168,7 @@ completed・canceledのrecordは変更できません。Ticketのdependsは実�
 {"actor":["operator"],"operation":"example-task-purge","id":"<task-id>","revision":7}
 ```
 
-履歴は対象名・日時・操作者・理由・状態変化などの要約を残し、criteria・instructions・resultなどの詳しい内容を除きます。保持が必要な詳しい内容は、日々の作業でProjectのKnowledgeへ記録してください。対象の過去の再送request・responseは失効記録へ置き換え、古い再送による再作成を防ぎます。過去のIDは再利用しません。
+履歴は対象名・日時・操作者・理由・状態変化などの要約を残し、criteria・instructions・resultなどの詳しい内容を除きます。要約の `record.title` は Task・Ticket・Job の題名を示し、Run の要約では親 Job の題名を示します。保持が必要な詳しい内容は、日々の作業でProjectのKnowledgeへ記録してください。対象の過去の再送request・responseは失効記録へ置き換え、古い再送による再作成を防ぎます。過去のIDは再利用しません。
 
 responseの`value`は`id, deleted:true, physical:true, records, storage`です。`records`は削除したrecord数です。SQLiteではcommit後にVACUUMとWALの回収を試み、`storage`を成功時は`reclaimed`、回収未完了なら`pending`にします。`pending`でもデータの削除はcommit済みです。同じpurge操作の再送は削除を重ねず、容量回収を再試行します。容量回収の結果だけは再送時に変わる場合があります。PostgreSQLでは`reusable`を返し、削除領域はDB側の再利用対象になります。DBファイルを縮める処理は行いません。
 
@@ -205,7 +205,7 @@ CoreはRunとDB内の更新権を管理します。外部processの起動・監�
 
 ## TTJファイルの入出力
 
-新規エクスポートの文書は `TTJ/1.2.0` です。文書・DB は現行のフィールド形式で用意します。旧 Task.objective・Knowledge.basis・Knowledge.applies_to の自動変換は行いません。1.2.0 で追加したレコードやフィールドを利用するには、それらに対応したクライアントを使います。
+新規エクスポートの文書は `TTJ/1.2.0` です。文書・DB は現行のフィールド形式で用意します。旧 Task・Ticket・Job の `objective` は `title` へ手動で移してください。Knowledge の旧 `basis` と `applies_to` も手動で移行します。1.2.0 で追加したレコードやフィールドを利用するには、それらに対応したクライアントを使います。
 
 `document.export`はoptionalの`project`（Project ID）または`tickets`（Ticket ID配列）で絞り、規格の4キーだけを持つTTJ文書を返します。単一Projectとルートtickets、その担当Workerを含めます。`document.import`には`mode:"management", actor, reason, documents`を指定し、documentsにTTJ文書の配列を渡します。分割ファイルを結合して検証し、全レコードと履歴を一括保存します。既存の同一Workerは共有でき、ほかの既存IDの上書きは拒否します。Ticketファイルだけを追加する場合は対応Task・Workerを先に登録してください。
 

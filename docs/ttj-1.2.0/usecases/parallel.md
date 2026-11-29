@@ -56,7 +56,7 @@
       "id": "tkt-2a3b4c5d-1",
       "task_id": "tsk-e5f6a7b8-2",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "検索APIエンドポイントを実装する",
+      "title": "検索APIエンドポイントを実装する",
       "exclusions": [
         "フロントエンドの検索UIコンポーネント（src/ui/）は変更しない"
       ],
@@ -64,7 +64,7 @@
       "jobs": [
         {
           "id": "job-2b3c4d5e-1",
-          "objective": "検索APIエンドポイントを実装し単体テストを通す",
+          "title": "検索APIエンドポイントを実装し単体テストを通す",
           "criteria": [
             "検索APIの単体テストが全件合格している"
           ],
@@ -92,7 +92,7 @@
       "id": "tkt-2a3b4c5d-2",
       "task_id": "tsk-e5f6a7b8-2",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "検索UIコンポーネントを実装する",
+      "title": "検索UIコンポーネントを実装する",
       "exclusions": [
         "バックエンドの検索API実装（src/api/）およびDBスキーマは変更しない"
       ],
@@ -100,7 +100,7 @@
       "jobs": [
         {
           "id": "job-2b3c4d5e-2",
-          "objective": "検索UIコンポーネントを実装し単体テストを通す",
+          "title": "検索UIコンポーネントを実装し単体テストを通す",
           "criteria": [
             "検索UIコンポーネントのテストが全件合格している"
           ],
@@ -152,7 +152,7 @@
       "id": "tkt-2a3b4c5d-1",
       "task_id": "tsk-e5f6a7b8-2",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "検索APIエンドポイントを実装する",
+      "title": "検索APIエンドポイントを実装する",
       "exclusions": [
         "フロントエンドの検索UIコンポーネント（src/ui/）は変更しない"
       ],
@@ -160,7 +160,7 @@
       "jobs": [
         {
           "id": "job-2b3c4d5e-1",
-          "objective": "検索APIエンドポイントを実装し単体テストを通す",
+          "title": "検索APIエンドポイントを実装し単体テストを通す",
           "criteria": [
             "検索APIの単体テストが全件合格している"
           ],
@@ -178,7 +178,7 @@
       "id": "tkt-2a3b4c5d-2",
       "task_id": "tsk-e5f6a7b8-2",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "検索UIコンポーネントを実装する",
+      "title": "検索UIコンポーネントを実装する",
       "exclusions": [
         "バックエンドの検索API実装（src/api/）およびDBスキーマは変更しない"
       ],
@@ -186,7 +186,7 @@
       "jobs": [
         {
           "id": "job-2b3c4d5e-2",
-          "objective": "検索UIコンポーネントを実装し単体テストを通す",
+          "title": "検索UIコンポーネントを実装し単体テストを通す",
           "criteria": [
             "検索UIコンポーネントのテストが全件合格している"
           ],

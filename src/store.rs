@@ -209,7 +209,7 @@ impl Store {
                     change
                         .row
                         .body
-                        .get("objective")
+                        .get("title")
                         .cloned()
                         .map(|name| (change.row.id.clone(), name))
                 })
@@ -222,10 +222,10 @@ impl Store {
                 let summarize = |value| {
                     let mut summary = history_summary(value);
                     summary["kind"] = json!(kinds.get(&event.target));
-                    if summary["record"].get("objective").is_none()
+                    if summary["record"].get("title").is_none()
                         && let Some(name) = names.get(&event.target)
                     {
-                        summary["record"]["objective"] = name.clone();
+                        summary["record"]["title"] = name.clone();
                     }
                     summary
                 };
@@ -699,12 +699,13 @@ pub fn discover() -> Value {
             "project":{"required":["name"]},
             "task":{"required":["title","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status","knowledges"]},
             "worker":{"required":["name"]},
-            "ticket":{"required":["task_id","worker_id","objective"],"optional":["jobs","exclusions","depends","refs","knowledges","artifacts","resume","status"],
+            "ticket":{"required":["task_id","worker_id","title"],"optional":["jobs","exclusions","depends","refs","knowledges","artifacts","resume","status"],
                 "jobs":"Array of complete Job objects; IDs and order are fixed atomically"},
-            "job":{"required":["objective","criteria"],"optional":["instructions","status"]},
+            "job":{"required":["title","criteria"],"optional":["instructions","status"]},
             "knowledge":{"required":["content"],"parent":"Project ID in params.parent","optional":["supersedes"]}
         },
         "field_types":{
+            "title":"Non-empty string",
             "criteria":"Non-empty array of non-empty strings",
             "actor":"Management actor identifiers, or [worker_id] for Run execution",
             "depends":"Array of Ticket IDs",

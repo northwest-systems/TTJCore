@@ -47,7 +47,7 @@
       "id": "tkt-9c0d1e2f-1",
       "task_id": "tsk-e5f6a7b8-8",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "セキュリティ運用規約の初稿を作成する",
+      "title": "セキュリティ運用規約の初稿を作成する",
       "status": "completed",
       "artifacts": [
         "docs/security-policy-v1.md"
@@ -55,7 +55,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-1",
-          "objective": "セキュリティ運用規約の初稿を執筆する",
+          "title": "セキュリティ運用規約の初稿を執筆する",
           "criteria": [
             "docs/security-policy-v1.md が作成されている"
           ],
@@ -76,7 +76,7 @@
       "id": "tkt-9c0d1e2f-2",
       "task_id": "tsk-e5f6a7b8-8",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "セキュリティ運用規約の初稿をレビューする",
+      "title": "セキュリティ運用規約の初稿をレビューする",
       "status": "completed",
       "depends": [
         "tkt-9c0d1e2f-1"
@@ -94,7 +94,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-2",
-          "objective": "初稿の記載漏れと基準適合性を検証し判定を記録する",
+          "title": "初稿の記載漏れと基準適合性を検証し判定を記録する",
           "criteria": [
             "レビュー結果と判定（approved または changes_requested）が記録されている"
           ],
@@ -115,7 +115,7 @@
       "id": "tkt-9c0d1e2f-3",
       "task_id": "tsk-e5f6a7b8-8",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "レビュー指摘に基づき鍵ローテーション手順を追記・検証する",
+      "title": "レビュー指摘に基づき鍵ローテーション手順を追記・検証する",
       "status": "completed",
       "depends": [
         "tkt-9c0d1e2f-2"
@@ -138,7 +138,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-3",
-          "objective": "緊急時の鍵ローテーション手順節を追記する",
+          "title": "緊急時の鍵ローテーション手順節を追記する",
           "criteria": [
             "docs/security-policy-v2.md に鍵ローテーション手順が明記されている"
           ],
@@ -155,7 +155,7 @@
         },
         {
           "id": "job-9c0d1e2f-4",
-          "objective": "全チェックリスト項目との整合を確認する",
+          "title": "全チェックリスト項目との整合を確認する",
           "criteria": [
             "チェックリスト全項目との照合が完了している"
           ],
@@ -176,7 +176,7 @@
       "id": "tkt-9c0d1e2f-4",
       "task_id": "tsk-e5f6a7b8-8",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "改訂版セキュリティ運用規約の最終承認レビューを行う",
+      "title": "改訂版セキュリティ運用規約の最終承認レビューを行う",
       "status": "completed",
       "depends": [
         "tkt-9c0d1e2f-3"
@@ -194,7 +194,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-5",
-          "objective": "改訂版規約を最終確認し承認判定を記録する",
+          "title": "改訂版規約を最終確認し承認判定を記録する",
           "criteria": [
             "指摘事項解消が確認され approved 判定が記録されている"
           ],

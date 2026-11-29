@@ -30,7 +30,7 @@ Core へ直接接続する。標準接続では `ttjcore ensure` で準備し、
 
 変更には実際のactor、reason、再送用の固有operationを指定する。稼働中の Run による変更では現行 run を指定する。担当 Worker は Run の有無にかかわらず、Ticket・Job の状態変更に `status.set` の `mode: "execution"` を指定できる。管理・範囲変更・文書importではmode=managementと外部設定で許可された管理主体を指定する。記録した Run の終了後に届いた証拠を取り込む際は job.accept_evidence で wait の解決と Job の遷移をまとめて確定する。IDは通常省略してCoreの発行結果を使う。更新・削除・statusの変更では最新のrevisionを使う。同じ操作の再送はoperationとrequestを維持し、conflict時は読み直す。
 
-Ticketはtask_idで1つのTaskに所属し、確定後のworker_idは変更しない。実行時のactorにはworker_idだけを指定する。Taskの作成ではProject IDをparams.parentに渡し、空でないtitleと、証拠から一意に合否を判定できるcriteriaを指定する。Ticketと全Jobを一括作成し、固定されたobjective・criteria・instructions・Jobの順序を後から書き換えない。summaryやiconはrecordとは別のdisplayに指定する。
+Ticketはtask_idで1つのTaskに所属し、確定後のworker_idは変更しない。実行時のactorにはworker_idだけを指定する。Task の作成では Project ID を `params.parent` に渡す。Task・Ticket・Job に空でない `title` を指定し、Task・Job には証拠から一意に合否を判定できる `criteria` を指定する。Ticket と全 Job を一括作成し、確定後は題名・完了条件・手順・Job の順序を変更しない。summaryやiconはrecordとは別のdisplayに指定する。
 
 実行前にdependsと先行Jobを確認する。実行試行を任意で記録する場合は run.start・run.finish を使う。Coreはコマンドかどうかを判別しない。最小作業単位はJobとし、進捗率・進捗メッセージ・現在作業を別途記入しない。Job を completed にする前に criteria を確認する。statusやTask.handoffs、resumeは実態に合わせて記録する。Coreはagentのprocessを起動・停止・自動検出しない。
 

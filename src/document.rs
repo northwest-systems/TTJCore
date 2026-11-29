@@ -213,7 +213,7 @@ pub struct Ticket {
     pub id: String,
     pub task_id: String,
     pub worker_id: String,
-    pub objective: String,
+    pub title: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub knowledges: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -246,7 +246,7 @@ pub struct Ref {
 #[serde(deny_unknown_fields)]
 pub struct Job {
     pub id: String,
-    pub objective: String,
+    pub title: String,
     pub criteria: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
@@ -375,7 +375,7 @@ impl Ticket {
         id_field("ticket", "Ticket.id", &self.id)?;
         id_field("task", "task_id", &self.task_id)?;
         id_field("worker", "worker_id", &self.worker_id)?;
-        non_empty("objective", &self.objective)?;
+        non_empty("title", &self.title)?;
         texts("Ticket.knowledges", &self.knowledges, false)?;
         texts("exclusions", &self.exclusions, false)?;
         status(&self.status)?;
@@ -416,7 +416,7 @@ impl Ticket {
 impl Job {
     pub fn check(&self) -> Result<()> {
         id_field("job", "Job.id", &self.id)?;
-        non_empty("objective", &self.objective)?;
+        non_empty("title", &self.title)?;
         texts("criteria", &self.criteria, true)?;
         optional_text("instructions", &self.instructions)?;
         status(&self.status)?;
@@ -761,14 +761,14 @@ mod tests {
             "tickets": [{
                 "id": "tkt-c9d0e1f2-1", "task_id": "tsk-e5f6a7b8-1",
                 "worker_id": "wkr-7c8d9e0f-1",
-                "objective": "案内文の初稿を作成し確認準備を整える",
+                "title": "案内文の初稿を作成し確認準備を整える",
                 "exclusions": ["参加者への案内メールの本送信は行わない"],
                 "refs": [{"ticket_id": "tkt-c9d0e1f2-9", "kind": "related"}],
-                "jobs": [{"id": "job-1a2b3c4d-1", "objective": "必要事項を揃えた案内文を作る",
+                "jobs": [{"id": "job-1a2b3c4d-1", "title": "必要事項を揃えた案内文を作る",
                     "criteria": ["ドラフトが保存されている"], "status": "doing",
                     "runs": [{"id": "run-5e6f7a8b-1", "started": "2026-01-01T01:00:00Z",
                         "wait": {"target": "external", "since": "2026-01-01T01:04:30Z"}}]},
-                    {"id": "job-1a2b3c4d-2", "objective": "点検する", "criteria": ["一致している"]}]
+                    {"id": "job-1a2b3c4d-2", "title": "点検する", "criteria": ["一致している"]}]
             }]
         })
     }

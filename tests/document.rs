@@ -104,7 +104,7 @@ async fn seed(db: &Store) {
     }
 }
 fn ticket(id: &str, job: &str) -> Value {
-    json!({"record":{"id":id,"task_id":TASK,"worker_id":WORKER,"objective":"Deliver ticket","exclusions":["Publishing"],"jobs":[{"id":job,"objective":"Prepare","criteria":["Checked"],"instructions":"Verify output"}]}})
+    json!({"record":{"id":id,"task_id":TASK,"worker_id":WORKER,"title":"Deliver ticket","exclusions":["Publishing"],"jobs":[{"id":job,"title":"Prepare","criteria":["Checked"],"instructions":"Verify output"}]}})
 }
 async fn start(db: &Store, job: &str, run: &str) -> ttjcore::Result<Value> {
     let row = get(db, "job", job).await;
@@ -462,7 +462,7 @@ async fn import_is_atomic_and_forbidden_fields_do_not_enter_storage() {
         p["record"][key] = json!([]);
         assert!(change(&db, "ticket.create", p).await.is_err());
     }
-    let empty = change(&db,"ticket.create",json!({"record":{"task_id":TASK,"worker_id":WORKER,"objective":"No jobs yet","jobs":[],"status":"todo"}})).await.unwrap();
+    let empty = change(&db,"ticket.create",json!({"record":{"task_id":TASK,"worker_id":WORKER,"title":"No jobs yet","jobs":[],"status":"todo"}})).await.unwrap();
     assert!(empty["record"].get("jobs").is_none());
     assert_eq!(empty["record"]["status"], "todo");
     let value = db
@@ -506,17 +506,26 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
     .await
     .unwrap();
     let jobs: Vec<_> = (0..12)
-        .map(|n| json!({"objective":format!("Job {n}"),"criteria":["Checked"]}))
+        .map(|n| json!({"title":format!("Job {n}"),"criteria":["Checked"]}))
         .collect();
-    let record = json!({"worker_id":worker_id,"task_id":task["record"]["id"],"objective":"Work","jobs":jobs});
+    let record =
+        json!({"worker_id":worker_id,"task_id":task["record"]["id"],"title":"Work","jobs":jobs});
     let first = change(&db, "ticket.create", json!({"record":record}))
         .await
         .unwrap();
     assert_eq!(first["record"]["worker_id"], worker_id);
-    assert!(change(&db,"ticket.create",json!({"record":{
-        "task_id":task["record"]["id"],"worker_id":"wkr-Missing00","objective":"Missing worker"
-    }})).await.is_err());
-    let second = change(&db,"ticket.create",json!({"record":{"task_id":next_task["record"]["id"],"worker_id":worker["record"]["id"],"objective":"Next","jobs":[{"objective":"New job","criteria":["Checked"]}]}})).await.unwrap();
+    assert!(
+        change(
+            &db,
+            "ticket.create",
+            json!({"record":{
+                "task_id":task["record"]["id"],"worker_id":"wkr-Missing00","title":"Missing worker"
+            }})
+        )
+        .await
+        .is_err()
+    );
+    let second = change(&db,"ticket.create",json!({"record":{"task_id":next_task["record"]["id"],"worker_id":worker["record"]["id"],"title":"Next","jobs":[{"title":"New job","criteria":["Checked"]}]}})).await.unwrap();
     for (first, next) in [
         (&project, &next_project),
         (&task, &next_task),

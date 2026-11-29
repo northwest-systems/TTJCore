@@ -30,8 +30,8 @@ $task = Ttj task.create ($management + @{
 })
 $ticket = Ttj ticket.create ($management + @{ record = @{
     task_id = $task.record.id; worker_id = $worker.record.id
-    objective = "Project名の更新と確認"
-    jobs = @(@{ objective = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である") })
+    title = "Project名の更新と確認"
+    jobs = @(@{ title = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である") })
 } })
 $jobId = $ticket.record.jobs[0].id
 

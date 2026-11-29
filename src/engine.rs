@@ -52,15 +52,7 @@ pub fn view(row: &record::Model) -> Value {
 }
 pub fn history_summary(value: Value) -> Value {
     let mut body = serde_json::Map::new();
-    for key in [
-        "id",
-        "name",
-        "title",
-        "objective",
-        "status",
-        "started",
-        "ended",
-    ] {
+    for key in ["id", "name", "title", "status", "started", "ended"] {
         if let Some(field) = value["record"].get(key) {
             body.insert(key.into(), field.clone());
         }
@@ -598,7 +590,7 @@ impl Engine {
                         "id",
                         "task_id",
                         "worker_id",
-                        "objective",
+                        "title",
                         "exclusions",
                         "knowledges",
                         "jobs",
@@ -659,10 +651,7 @@ impl Engine {
                 }
                 self.assign_id("job", &mut job, reserved)?;
                 let display = job.as_object_mut().unwrap().remove("display");
-                Self::allowed(
-                    &job,
-                    &["id", "objective", "criteria", "instructions", "status"],
-                )?;
+                Self::allowed(&job, &["id", "title", "criteria", "instructions", "status"])?;
                 initial_status(&mut job)?;
                 Self::validate("job", &job)?;
                 Ok((job, Self::display(display.as_ref())?))
@@ -935,7 +924,7 @@ impl Engine {
             .filter_map(|target| {
                 target
                     .body
-                    .get("objective")
+                    .get("title")
                     .cloned()
                     .map(|name| (target.id.clone(), name))
             })
@@ -945,7 +934,7 @@ impl Engine {
             if target.kind == "run"
                 && let Some(name) = target.parent.as_ref().and_then(|id| names.get(id))
             {
-                before["record"]["objective"] = name.clone();
+                before["record"]["title"] = name.clone();
             }
             target.revision += 1;
             target.deleted = true;

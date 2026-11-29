@@ -16,7 +16,7 @@
 - [定義] `protocol` の値は規格名と版を1項目で識別し、同じ文書内の子レコードへの転記は不要。
 - [必須] Project・Task・Ticket・Job・Run は各接頭辞と英数字6桁または8桁の系列、正の連番を使う。新規 Worker は `wkr-<固有の英数字9桁>` とする。
 - [例] ID・名称・時刻・成果物参照はすべて架空の値。
-- [定義] Task は必須の `title` で作業を識別し、成果の合否は `criteria` で判定する。Ticket・Job の `objective` は「何を達成したいか」を表す。
+- [必須] Task・Ticket・Job は空でない題名 `title` を持つ。Task・Job の目的と完了条件は `criteria` で示し、Ticket は配下 Job で作業計画と終了を扱う。
 - [定義] `criteria` は Task・Job の完了を確認する条件の一覧。各条件は確認対象と合格になる状態が分かり、同じ証拠から一意に判定できる形で書く。
 - [例] 「公開案内の『開催日時』欄に 6月15日 14:00 と表示される」。公開画面を目視して照合できる。
 - [定義] Task・Ticket・Job の `status` は `todo`・`doing`・`waiting`・`paused`・`blocked`・`completed`・`canceled` の7値。
@@ -101,7 +101,7 @@
 - [必須] `id: string`：Ticket の自動採番 ID（`tkt-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `task_id: string`：所属する親 Task の ID（`tsk-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `worker_id: string`：担当する単一の `Worker.id`（`wkr-*`）。確定後の変更は禁止。
-- [必須] `objective: string`：達成したい目標。
+- [必須] `title: string`：作業を識別する空でない題名。
 - [任意] `knowledges: array<string>`：同じ Project に保管された Knowledge の ID 参照。この配列が参照する `active` の版の本文を、読み出し時の作業文脈に含める。
 - [任意] `exclusions: array<string>`：その Ticket でやらないこと・除外事項（空配列時は省略可）。LLM や担当者間の認識すり合わせ精度を上げるために記載する（`Job` には置かない）。
 - [任意] `status: string`：作業状態（`todo`・`doing`・`waiting`・`paused`・`blocked`・`completed`・`canceled`。新規作成時の未指定は `todo`）。
@@ -159,7 +159,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "案内文の初稿を作成し確認準備を整える",
+      "title": "案内文の初稿を作成し確認準備を整える",
       "exclusions": [
         "参加者への案内メールの本送信は行わない",
         "申込フォームの外部公開設定は変更しない"
@@ -167,14 +167,14 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
-          "objective": "必要事項を揃えた案内文を作る",
+          "title": "必要事項を揃えた案内文を作る",
           "criteria": [
             "日時・会場・申込方法が記載された案内文ドラフトが保存されている"
           ]
         },
         {
           "id": "job-1a2b3c4d-2",
-          "objective": "案内文のリンクと開催日時を点検する",
+          "title": "案内文のリンクと開催日時を点検する",
           "criteria": [
             "リンク切れがなく開催要領と日時が一致している"
           ]
@@ -210,7 +210,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "案内文の初稿を作成し確認準備を整える",
+      "title": "案内文の初稿を作成し確認準備を整える",
       "exclusions": [
         "参加者への案内メールの本送信は行わない",
         "申込フォームの外部公開設定は変更しない"
@@ -218,14 +218,14 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
-          "objective": "必要事項を揃えた案内文を作る",
+          "title": "必要事項を揃えた案内文を作る",
           "criteria": [
             "日時・会場・申込方法が記載された案内文ドラフトが保存されている"
           ]
         },
         {
           "id": "job-1a2b3c4d-2",
-          "objective": "案内文のリンクと開催日時を点検する",
+          "title": "案内文のリンクと開催日時を点検する",
           "criteria": [
             "リンク切れがなく開催要領と日時が一致している"
           ]
@@ -239,9 +239,9 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
 ## 5. Job と status / result 分離（`tickets[].jobs[]` の要素）
 
 - [必須] `id: string`：Job の自動採番 ID（`job-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
-- [必須] `objective: string`：達成したい目標。
+- [必須] `title: string`：作業を識別する空でない題名。
 - [必須] `criteria: array<string>`：Job の完了可否を、証拠から一意に判定できる条件を1件以上書く。
-- [任意] `instructions: string`：目標だけでは手順が伝わらない場合だけ補う（v1.0.0 の項目名を維持）。
+- [任意] `instructions: string`：手順が必要な場合に補う（v1.0.0 の項目名を維持）。
 - [任意] `status: string`：進行状態（`todo`・`doing`・`waiting`・`paused`・`blocked`・`completed`・`canceled`。未指定時は `todo`）。
 - [任意] `result: string`：`status` と分離された確認結果・業務判定（例：`passed`・`approved`・`changes_requested`・`failed`・`interrupted`・`error` 等）。
 - [任意] `artifacts: array<string>`：成果物・確認証拠の参照一覧（空配列時は省略可）。
@@ -259,11 +259,11 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "案内文の初稿を作成する",
+      "title": "案内文の初稿を作成する",
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
-          "objective": "必要事項を揃えた案内文を作る",
+          "title": "必要事項を揃えた案内文を作る",
           "instructions": "前回の開催要領と最新の会場情報を照合して下書きを作成する。",
           "criteria": [
             "日時・会場・申込方法が記載された案内文ドラフトが保存されている"
@@ -285,12 +285,12 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "id": "tkt-c9d0e1f2-6",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "案内ページの公開前検証を実施する",
+      "title": "案内ページの公開前検証を実施する",
       "status": "completed",
       "jobs": [
         {
           "id": "job-1a2b3c4d-4",
-          "objective": "公開前検証を実行し結果を記録する",
+          "title": "公開前検証を実行し結果を記録する",
           "criteria": [
             "全検証コマンドの実行ログと合否判定が保存されている"
           ],
@@ -331,7 +331,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "id": "tkt-c9d0e1f2-4",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "ステージング環境へ案内ページを反映する",
+      "title": "ステージング環境へ案内ページを反映する",
       "status": "canceled",
       "cancel_reason": "ステージング反映スクリプトがタイムアウトし環境整合を確認できなかったため中止。復旧確認後に新Ticketで再実行する。",
       "artifacts": [
@@ -340,7 +340,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-5",
-          "objective": "ステージング用アセットをビルドする",
+          "title": "ステージング用アセットをビルドする",
           "criteria": [
             "ビルド成果物が生成されている"
           ],
@@ -357,7 +357,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
         },
         {
           "id": "job-1a2b3c4d-6",
-          "objective": "ステージング環境へ反映スクリプトを実行する",
+          "title": "ステージング環境へ反映スクリプトを実行する",
           "criteria": [
             "ステージング環境への反映と疎通確認が完了している"
           ],
@@ -396,7 +396,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "id": "tkt-c9d0e1f2-5",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "会場使用許可を反映して案内文を確定する",
+      "title": "会場使用許可を反映して案内文を確定する",
       "status": "waiting",
       "resume": "会場管理者から最終使用許可の回答を受け取る"
     }
@@ -423,12 +423,12 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "id": "tkt-c9d0e1f2-4",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "ステージング環境へ案内ページを反映する",
+      "title": "ステージング環境へ案内ページを反映する",
       "status": "waiting",
       "jobs": [
         {
           "id": "job-1a2b3c4d-6",
-          "objective": "ステージング環境へマイグレーションを適用する",
+          "title": "ステージング環境へマイグレーションを適用する",
           "criteria": [
             "承認枠内でマイグレーションが正常適用されている"
           ],
@@ -463,12 +463,12 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "案内文の初稿を作成する",
+      "title": "案内文の初稿を作成する",
       "status": "completed",
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
-          "objective": "必要事項を揃えた案内文を作る",
+          "title": "必要事項を揃えた案内文を作る",
           "criteria": [
             "日時・会場・申込方法が記載された案内文ドラフトが保存されている"
           ],
@@ -625,14 +625,14 @@ Knowledge 本体を複製せず、Ticket の `knowledges[]` に ID を記載す�
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-01234abcd",
-      "objective": "案内文を作成する",
+      "title": "案内文を作成する",
       "knowledges": [
         "notice-rule"
       ],
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
-          "objective": "案内文を作成して照合する",
+          "title": "案内文を作成して照合する",
           "criteria": [
             "日時・会場・申込先が確定情報と一致する"
           ]

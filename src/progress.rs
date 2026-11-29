@@ -61,9 +61,9 @@ pub fn osc_report(snapshot: &Value) -> String {
         "doing" => "working",
         _ => "idle",
     };
-    let title = job["objective"]
+    let title = job["title"]
         .as_str()
-        .or_else(|| ticket["objective"].as_str())
+        .or_else(|| ticket["title"].as_str())
         .unwrap_or("TTJCore");
     encode(state, title, &format!("{label}: {title}"))
 }
@@ -151,8 +151,8 @@ mod tests {
     use super::*;
 
     fn snapshot() -> Value {
-        json!({"task":{"record":{"status":"doing"}},"ticket":{"record":{"status":"doing","objective":"Ticket"}},
-            "job":{"record":{"status":"doing","objective":"日本語のJob"}},
+        json!({"task":{"record":{"status":"doing"}},"ticket":{"record":{"status":"doing","title":"Ticket"}},
+            "job":{"record":{"status":"doing","title":"日本語のJob"}},
             "run":{"active":true,"progress":{"percent":37,"message":"検証中"}}})
     }
 
@@ -171,6 +171,8 @@ mod tests {
         value["ticket"]["record"]["status"] = json!("completed");
         assert!(osc_report(&value).contains("state=done"));
         assert!(!osc_report(&value).contains("progress="));
+        value["job"] = Value::Null;
+        assert!(osc_report(&value).contains(&format!("title={}", STANDARD.encode("Ticket"))));
     }
 
     #[test]
@@ -191,7 +193,7 @@ mod tests {
     #[test]
     fn unicode_and_control_characters_are_encoded_within_protocol_limits() {
         let mut value = snapshot();
-        value["job"]["record"]["objective"] = json!("\x1b\n日本語".repeat(100));
+        value["job"]["record"]["title"] = json!("\x1b\n日本語".repeat(100));
         value["run"]["progress"]["message"] = json!("\x07\t検証中".repeat(1000));
         let report = osc_report(&value);
         assert!(report.len() <= 4096);

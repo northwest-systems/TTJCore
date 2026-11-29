@@ -21,12 +21,12 @@ Task に tickets・jobs・project をネストしない。Job・Run に親 ID �
 | Worker | id, name | — |
 | Project | id, name | knowledges, tasks |
 | Task | id, title, criteria | status, deadline, resume, handoffs, knowledges |
-| Ticket | id, task_id, worker_id, objective | jobs, exclusions, status, depends, refs, knowledges, artifacts, resume。canceled の場合は cancel_reason |
-| Job | id, objective, criteria | instructions, status, result, artifacts, resume, runs |
+| Ticket | id, task_id, worker_id, title | jobs, exclusions, status, depends, refs, knowledges, artifacts, resume。canceled の場合は cancel_reason |
+| Job | id, title, criteria | instructions, status, result, artifacts, resume, runs |
 | Run | id, started | ended, result, wait |
 | Knowledge | id, content | status, supersedes |
 
-- Task・Job の criteria は空でない文字列配列。Task の title は空でない文字列。Task に objective、Knowledge に basis・applies_to を持たせない。
+- Task・Ticket・Job の title は空でない文字列。Task・Job の criteria は空でない文字列配列。Knowledge に basis・applies_to を持たせない。
 - status の初期値は todo。Knowledge の初期状態は active。Task・Ticket の knowledges は同じ Project の Knowledge ID 配列。
 - depends は Ticket ID 配列。refs の各要素は ticket_id と任意の kind・note を持つ。artifacts・exclusions は文字列配列。
 - Handoff は current_ticket_id、current_job_id、worker_id、target_ticket_id、received_by_ticket_id、context、stop_position、blockers、notes、updated を状況に応じて保持する。blockers・notes は文字列配列。旧単数 handoff は1件として読める。

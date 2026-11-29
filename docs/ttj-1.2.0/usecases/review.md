@@ -32,7 +32,7 @@
       "id": "tkt-9c0d1e2f-1",
       "task_id": "tsk-e5f6a7b8-8",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "セキュリティ運用規約の初稿を作成する",
+      "title": "セキュリティ運用規約の初稿を作成する",
       "status": "completed",
       "artifacts": [
         "docs/security-policy-v1.md"
@@ -40,7 +40,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-1",
-          "objective": "セキュリティ運用規約の初稿を執筆する",
+          "title": "セキュリティ運用規約の初稿を執筆する",
           "criteria": [
             "docs/security-policy-v1.md が作成されている"
           ],
@@ -61,7 +61,7 @@
       "id": "tkt-9c0d1e2f-2",
       "task_id": "tsk-e5f6a7b8-8",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "セキュリティ運用規約の初稿をレビューする",
+      "title": "セキュリティ運用規約の初稿をレビューする",
       "status": "completed",
       "depends": [
         "tkt-9c0d1e2f-1"
@@ -79,7 +79,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-2",
-          "objective": "初稿の記載漏れと基準適合性を検証し判定を記録する",
+          "title": "初稿の記載漏れと基準適合性を検証し判定を記録する",
           "criteria": [
             "レビュー結果と判定（approved または changes_requested）が記録されている"
           ],
@@ -103,7 +103,7 @@
       "id": "tkt-9c0d1e2f-3",
       "task_id": "tsk-e5f6a7b8-8",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "レビュー指摘に基づき鍵ローテーション手順を追記・検証する",
+      "title": "レビュー指摘に基づき鍵ローテーション手順を追記・検証する",
       "exclusions": [
         "承認済みのアクセス制御節（第1〜3章）の要件変更は行わない",
         "本番ゲートウェイの実運用鍵のローテーション実行は行わない"
@@ -127,7 +127,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-3",
-          "objective": "緊急時の鍵ローテーション手順節を追記する",
+          "title": "緊急時の鍵ローテーション手順節を追記する",
           "criteria": [
             "docs/security-policy-v2.md に鍵ローテーション手順が明記されている"
           ],
@@ -141,7 +141,7 @@
         },
         {
           "id": "job-9c0d1e2f-4",
-          "objective": "全チェックリスト項目との整合を確認する",
+          "title": "全チェックリスト項目との整合を確認する",
           "criteria": [
             "チェックリスト全項目との照合が完了している"
           ],
@@ -163,12 +163,12 @@
       "id": "tkt-c9d0e1f2-2",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "案内文の初稿をレビューする",
+      "title": "案内文の初稿をレビューする",
       "status": "completed",
       "jobs": [
         {
           "id": "job-1a2b3c4d-3",
-          "objective": "案内文の記載内容を確認しレビュー結果を返す",
+          "title": "案内文の記載内容を確認しレビュー結果を返す",
           "criteria": [
             "元の開催情報との照合結果と判定が記録されている"
           ],

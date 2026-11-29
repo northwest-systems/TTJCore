@@ -49,7 +49,7 @@ async fn state(
     admin(db, "status.set", p).await
 }
 fn ticket(id: &str, jobs: &[&str]) -> Value {
-    json!({"record":{"id":id,"task_id":T,"worker_id":W,"objective":"Work","jobs":jobs.iter().map(|id| json!({"id":id,"objective":"Check","criteria":["Verified"]})).collect::<Vec<_>>()}})
+    json!({"record":{"id":id,"task_id":T,"worker_id":W,"title":"Work","jobs":jobs.iter().map(|id| json!({"id":id,"title":"Check","criteria":["Verified"]})).collect::<Vec<_>>()}})
 }
 async fn seed(db: &Store, jobs: &[&str]) {
     for (method, p) in [

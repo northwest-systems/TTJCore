@@ -35,13 +35,13 @@
       "id": "tkt-3c4d5e6f-1",
       "task_id": "tsk-e5f6a7b8-3",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "新テーブルのスキーマ定義を作成する",
+      "title": "新テーブルのスキーマ定義を作成する",
       "status": "canceled",
       "cancel_reason": "旧仕様のカラム設計に不整合が判明したため中止。tkt-3c4d5e6f-2 で再作成する。",
       "jobs": [
         {
           "id": "job-3c4d5e6f-1",
-          "objective": "初期スキーマ定義SQLを作成する",
+          "title": "初期スキーマ定義SQLを作成する",
           "criteria": [
             "db/schema-v1.sql が保存されている"
           ],
@@ -53,7 +53,7 @@
       "id": "tkt-3c4d5e6f-2",
       "task_id": "tsk-e5f6a7b8-3",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "修正仕様に基づきスキーマ定義を確定する",
+      "title": "修正仕様に基づきスキーマ定義を確定する",
       "status": "doing",
       "refs": [
         {
@@ -65,7 +65,7 @@
       "jobs": [
         {
           "id": "job-3c4d5e6f-2",
-          "objective": "改訂版スキーマ定義SQLを作成し検証する",
+          "title": "改訂版スキーマ定義SQLを作成し検証する",
           "criteria": [
             "db/schema-v2.sql が作成され構文検証を通過している"
           ],
@@ -83,7 +83,7 @@
       "id": "tkt-3c4d5e6f-3",
       "task_id": "tsk-e5f6a7b8-3",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "確定スキーマを用いてマイグレーションを実行する",
+      "title": "確定スキーマを用いてマイグレーションを実行する",
       "status": "blocked",
       "depends": [
         "tkt-3c4d5e6f-1"
@@ -92,7 +92,7 @@
       "jobs": [
         {
           "id": "job-3c4d5e6f-3",
-          "objective": "マイグレーションを適用しテーブル構造を確認する",
+          "title": "マイグレーションを適用しテーブル構造を確認する",
           "criteria": [
             "マイグレーションがエラーなく適用されている"
           ],
@@ -128,7 +128,7 @@
       "id": "tkt-3c4d5e6f-2",
       "task_id": "tsk-e5f6a7b8-3",
       "worker_id": "wkr-7c8d9e0f-1",
-      "objective": "修正仕様に基づきスキーマ定義を確定する",
+      "title": "修正仕様に基づきスキーマ定義を確定する",
       "status": "completed",
       "artifacts": [
         "db/schema-v2.sql"
@@ -136,7 +136,7 @@
       "jobs": [
         {
           "id": "job-3c4d5e6f-2",
-          "objective": "改訂版スキーマ定義SQLを作成し検証する",
+          "title": "改訂版スキーマ定義SQLを作成し検証する",
           "criteria": [
             "db/schema-v2.sql が作成され構文検証を通過している"
           ],
@@ -157,7 +157,7 @@
       "id": "tkt-3c4d5e6f-3",
       "task_id": "tsk-e5f6a7b8-3",
       "worker_id": "wkr-7c8d9e0f-2",
-      "objective": "確定スキーマを用いてマイグレーションを実行する",
+      "title": "確定スキーマを用いてマイグレーションを実行する",
       "status": "todo",
       "depends": [
         "tkt-3c4d5e6f-2"
@@ -172,7 +172,7 @@
       "jobs": [
         {
           "id": "job-3c4d5e6f-3",
-          "objective": "マイグレーションを適用しテーブル構造を確認する",
+          "title": "マイグレーションを適用しテーブル構造を確認する",
           "criteria": [
             "マイグレーションがエラーなく適用されている"
           ],
