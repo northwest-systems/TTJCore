@@ -2,15 +2,14 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serde_json::{Value, json};
 use ttjcore::{document::Document, entity::record, store::Store};
 
-const P: &str = "pj-review-1";
-const T: &str = "tsk-review-1";
-const A: &str = "tkt-review-1";
-const B: &str = "tkt-review-2";
-const J: &str = "job-review-1";
-const K: &str = "job-review-2";
-const R: &str = "run-review-1";
-const S: &str = "ssn-review-1";
-const W: &str = "wkr-review-1";
+const P: &str = "pj-common-1";
+const T: &str = "tsk-common-1";
+const A: &str = "tkt-common-1";
+const B: &str = "tkt-common-2";
+const J: &str = "job-common-1";
+const K: &str = "job-common-2";
+const R: &str = "run-common-1";
+const W: &str = "wkr-common-1";
 
 async fn database() -> Store {
     Store::connect("sqlite::memory:", true)
@@ -25,7 +24,7 @@ async fn get(db: &Store, kind: &str, id: &str) -> Value {
         .unwrap()
 }
 async fn call(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
-    p["reason"] = json!("Verified review operation");
+    p["reason"] = json!("Verified work operation");
     db.call(method, p).await.map(|v| v["value"].clone())
 }
 async fn admin(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
@@ -34,7 +33,7 @@ async fn admin(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value>
     call(db, method, p).await
 }
 async fn execution(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
-    p["actor"] = json!([W, S]);
+    p["actor"] = json!([W]);
     call(db, method, p).await
 }
 async fn state(
@@ -50,7 +49,7 @@ async fn state(
     admin(db, "status.set", p).await
 }
 fn ticket(id: &str, jobs: &[&str]) -> Value {
-    json!({"record":{"id":id,"task_id":T,"worker_id":W,"session_id":S,"objective":"Review","jobs":jobs.iter().map(|id| json!({"id":id,"objective":"Check","criteria":["Verified"]})).collect::<Vec<_>>()}})
+    json!({"record":{"id":id,"task_id":T,"worker_id":W,"objective":"Work","jobs":jobs.iter().map(|id| json!({"id":id,"objective":"Check","criteria":["Verified"]})).collect::<Vec<_>>()}})
 }
 async fn seed(db: &Store, jobs: &[&str]) {
     for (method, p) in [
@@ -58,8 +57,7 @@ async fn seed(db: &Store, jobs: &[&str]) {
             "worker.create",
             json!({"record":{"id":W,"name":"Reviewer"}}),
         ),
-        ("session.create", json!({"record":{"id":S,"worker_id":W}})),
-        ("project.create", json!({"record":{"id":P,"name":"Review"}})),
+        ("project.create", json!({"record":{"id":P,"name":"Work"}})),
         (
             "task.create",
             json!({"parent":P,"record":{"id":T,"title":"Deliver","criteria":["Verified"]}}),
@@ -90,6 +88,121 @@ async fn evidence(db: &Store, status: &str) -> Value {
 
 async fn snapshot(db: &Store) -> Value {
     db.call("project.snapshot", json!({"id":P})).await.unwrap()
+}
+
+#[tokio::test]
+async fn worker_continues_existing_work_after_reconnecting() {
+    let directory = std::env::temp_dir().join(format!("ttj-continue-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        directory.join("test.sqlite").display()
+    );
+    let db = Store::connect(&url, true)
+        .await
+        .unwrap()
+        .with_management_actors(["owner"])
+        .unwrap();
+    seed(&db, &[J, K]).await;
+    for (id, status) in [(J, "doing"), (J, "completed"), (K, "doing")] {
+        execution(
+            &db,
+            "status.set",
+            json!({"id":id,"revision":get(&db,"job",id).await["revision"],
+            "status":status,"criteria_met":true,"result":"Saved work"}),
+        )
+        .await
+        .unwrap();
+    }
+    let before = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
+    db.db.clone().close().await.unwrap();
+    drop(db);
+    let reconnected = Store::connect(&url, false).await.unwrap();
+    assert_eq!(
+        reconnected
+            .call("ticket.snapshot", json!({"id":A}))
+            .await
+            .unwrap(),
+        before
+    );
+    execution(
+        &reconnected,
+        "status.set",
+        json!({"id":K,
+        "revision":get(&reconnected,"job",K).await["revision"],"status":"completed",
+        "criteria_met":true,"result":"Continued from the saved position"}),
+    )
+    .await
+    .unwrap();
+    let ticket = get(&reconnected, "ticket", A).await;
+    assert_eq!(ticket["record"]["status"], "completed");
+    assert_eq!(ticket["record"]["jobs"].as_array().unwrap().len(), 2);
+    assert_eq!(ticket["record"]["jobs"][0]["id"], J);
+    assert_eq!(ticket["record"]["jobs"][0]["result"], "Saved work");
+    assert_eq!(ticket["record"]["jobs"][1]["id"], K);
+    assert!(ticket["record"].get("session_id").is_none());
+    assert!(
+        get(&reconnected, "job", J).await["record"]
+            .get("runs")
+            .is_none()
+    );
+    reconnected.db.clone().close().await.unwrap();
+    drop(reconnected);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn review_uses_standard_jobs_and_has_no_special_contract() {
+    let db = database().await;
+    seed(&db, &[J, K]).await;
+    for (id, status, result) in [
+        (J, "doing", "Requested review"),
+        (J, "waiting", "Awaiting result"),
+        (J, "completed", "changes_requested"),
+        (K, "doing", "Checking planned corrections"),
+        (K, "completed", "passed"),
+    ] {
+        execution(
+            &db,
+            "status.set",
+            json!({"id":id,"revision":get(&db,"job",id).await["revision"],
+            "status":status,"resolved":true,"criteria_met":true,"result":result}),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        get(&db, "job", J).await["record"]["result"],
+        "changes_requested"
+    );
+    assert_eq!(get(&db, "ticket", A).await["record"]["status"], "completed");
+    let methods = db.call("rpc.discover", json!({})).await.unwrap();
+    assert!(!methods.to_string().contains("ticket.review_"));
+    assert!(!methods.to_string().contains("session."));
+    assert!(methods["record_fields"].get("session").is_none());
+    for method in [
+        "ticket.review_request",
+        "ticket.review_result",
+        "ticket.review_handoff",
+        "session.create",
+    ] {
+        assert_eq!(
+            execution(&db, method, json!({})).await.unwrap_err().code,
+            -32601
+        );
+    }
+    let exported = db
+        .call("document.export", json!({"project":P}))
+        .await
+        .unwrap();
+    assert!(exported.get("sessions").is_none());
+    assert!(exported["tickets"][0].get("review").is_none());
+    assert!(exported["tickets"][0].get("rereview_of").is_none());
+    for field in ["session_id", "review", "rereview_of"] {
+        let mut record = ticket(B, &["job-common-3"]);
+        record["record"][field] = json!("Unsupported field");
+        assert!(admin(&db, "ticket.create", record).await.is_err());
+    }
 }
 
 #[tokio::test]
@@ -187,14 +300,14 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_ticket() {
     admin(
         &db,
         "project.create",
-        json!({"record":{"id":"pj-review-2","name":"Other project"}}),
+        json!({"record":{"id":"pj-common-2","name":"Other project"}}),
     )
     .await
     .unwrap();
     let foreign = admin(
         &db,
         "knowledge.create",
-        json!({"parent":"pj-review-2",
+        json!({"parent":"pj-common-2",
         "record":{"id":"foreign","content":"Different project"}}),
     )
     .await
@@ -233,240 +346,6 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_ticket() {
 }
 
 #[tokio::test]
-async fn review_receipt_atomically_appends_once_and_hands_off_to_a_new_session() {
-    const NEXT_SESSION: &str = "ssn-review-2";
-    let db = database().await;
-    seed(&db, &[J]).await;
-    assert!(
-        get(&db, "ticket", A).await["record"]
-            .get("review")
-            .is_none()
-    );
-    let waiting = execution(
-        &db,
-        "ticket.review_request",
-        json!({
-            "id":A,"revision":get(&db,"ticket",A).await["revision"],"operation":"request-first"
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(waiting["record"]["status"], "waiting");
-    assert_eq!(waiting["record"]["jobs"][0]["id"], J);
-    assert!(
-        !waiting["record"]["jobs"][0]
-            .as_object()
-            .unwrap()
-            .contains_key("runs")
-    );
-    let exported = db
-        .call("document.export", json!({"project":P}))
-        .await
-        .unwrap();
-    let restored = database().await;
-    admin(
-        &restored,
-        "document.import",
-        json!({"documents":[exported]}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        get(&restored, "ticket", A).await["record"],
-        waiting["record"]
-    );
-    assert!(get(&restored, "job", J).await["started"] == true);
-    assert!(
-        admin(
-            &db,
-            "task.update",
-            json!({"id":T,"revision":get(&db,"task",T).await["revision"],
-        "patch":{"criteria":["Changed acceptance condition"]}})
-        )
-        .await
-        .is_err()
-    );
-
-    let receipt = json!({"id":A,"revision":waiting["revision"],"operation":"first-receipt",
-        "outcome":"changes_requested","within_scope":true,"evidence":"Two verified findings",
-        "jobs":[{"objective":"Fix first finding","criteria":["First finding verified"]},
-                {"objective":"Fix second finding","criteria":["Second finding verified"]}]});
-    let mut rejected = receipt.clone();
-    rejected["within_scope"] = json!(false);
-    assert!(
-        execution(&db, "ticket.review_result", rejected)
-            .await
-            .is_err()
-    );
-    let mut invalid = receipt.clone();
-    invalid["jobs"][1]["criteria"] = json!([]);
-    assert!(
-        execution(&db, "ticket.review_result", invalid)
-            .await
-            .is_err()
-    );
-    assert_eq!(get(&db, "ticket", A).await, waiting);
-
-    let (first, retry) = tokio::join!(
-        execution(&db, "ticket.review_result", receipt.clone()),
-        execution(&db, "ticket.review_result", receipt.clone()),
-    );
-    let first = first.unwrap();
-    assert_eq!(first, retry.unwrap());
-    let jobs = first["record"]["jobs"].as_array().unwrap();
-    assert_eq!(jobs.len(), 3);
-    assert_eq!(jobs[0]["id"], J);
-    assert_eq!(jobs[0]["status"], "completed");
-    assert_eq!(jobs[1]["objective"], "Fix first finding");
-    assert_eq!(jobs[2]["objective"], "Fix second finding");
-    let mut second = receipt.clone();
-    second["operation"] = json!("second-receipt");
-    second["revision"] = first["revision"].clone();
-    assert_eq!(
-        execution(&db, "ticket.review_result", second)
-            .await
-            .unwrap_err()
-            .code,
-        -32010
-    );
-    let mut changed_retry = receipt;
-    changed_retry["evidence"] = json!("Different receipt");
-    assert_eq!(
-        execution(&db, "ticket.review_result", changed_retry)
-            .await
-            .unwrap_err()
-            .code,
-        -32009
-    );
-    let corrections = &jobs[1..];
-    for job in corrections {
-        let id = job["id"].as_str().unwrap();
-        for status in ["doing", "completed"] {
-            execution(&db, "status.set", json!({
-                "mode":"session","id":id,"revision":get(&db,"job",id).await["revision"],
-                "status":status,"criteria_met":true,"result":"Checked against the original criteria"
-            })).await.unwrap();
-        }
-        assert!(get(&db, "job", id).await["record"].get("runs").is_none());
-    }
-
-    let review = json!({"pr":"PR-42","commit":"corrected-commit","findings":[
-        {"finding":"First","response":"Fixed the first finding","verification":"First check passed"},
-        {"finding":"Second","response":"Fixed the second finding","verification":"Second check passed"}
-    ],"next_check":"Confirm the corrected commit in re-review"});
-    let completed = get(&db, "ticket", A).await;
-    assert_eq!(completed["record"]["status"], "completed");
-    let task = get(&db, "task", T).await;
-    let other_handoff = json!({"context":"Unrelated scope pending"});
-    admin(
-        &db,
-        "task.update",
-        json!({"id":T,"revision":task["revision"],
-            "patch":{"handoff":other_handoff,"handoffs":[{"context":"Another pending handoff"}]}
-        }),
-    )
-    .await
-    .unwrap();
-
-    admin(
-        &db,
-        "session.create",
-        json!({"record":{"id":NEXT_SESSION,"worker_id":W}}),
-    )
-    .await
-    .unwrap();
-    let mut next = ticket(B, &["job-review-9"]);
-    next["record"]["rereview_of"] = json!(A);
-    let mut same_session = next.clone();
-    same_session["record"]["id"] = json!("tkt-review-3");
-    same_session["record"]["jobs"][0]["id"] = json!("job-review-8");
-    let same_session = admin(&db, "ticket.create", same_session).await.unwrap();
-    next["record"]["session_id"] = json!(NEXT_SESSION);
-    let next = admin(&db, "ticket.create", next).await.unwrap();
-    let request = json!({"id":B,"revision":next["revision"],
-        "operation":"request-rereview","actor":[W,NEXT_SESSION]});
-    assert!(
-        call(&db, "ticket.review_request", request.clone())
-            .await
-            .is_err()
-    );
-    execution(&db, "ticket.review_handoff", json!({"id":A,"revision":completed["revision"],
-        "task_revision":get(&db,"task",T).await["revision"],"operation":"save-handoff","review":review
-    })).await.unwrap();
-    assert!(
-        execution(
-            &db,
-            "ticket.review_request",
-            json!({"id":"tkt-review-3",
-        "revision":same_session["revision"],"operation":"wrong-session"})
-        )
-        .await
-        .is_err()
-    );
-    let snapshot = db
-        .call("ticket.snapshot", json!({"id":"job-review-9"}))
-        .await
-        .unwrap();
-    assert_eq!(snapshot["ticket"]["record"]["id"], B);
-    assert_eq!(snapshot["job"]["record"]["id"], "job-review-9");
-    let relevant = &snapshot["task"]["record"]["handoffs"];
-    assert_eq!(relevant.as_array().unwrap().len(), 1);
-    assert_eq!(relevant[0]["review"], review);
-    let task = get(&db, "task", T).await;
-    let handoffs = &task["record"]["handoffs"];
-    assert_eq!(handoffs.as_array().unwrap().len(), 3);
-    assert_eq!(handoffs[1], other_handoff);
-    assert_eq!(handoffs[2]["review"], review);
-    let exported = db
-        .call("document.export", json!({"project":P}))
-        .await
-        .unwrap();
-    let restored = database().await;
-    admin(
-        &restored,
-        "document.import",
-        json!({"documents":[exported]}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        get(&restored, "ticket", A).await["record"],
-        completed["record"]
-    );
-    assert_eq!(
-        get(&restored, "task", T).await["record"]["handoffs"],
-        *handoffs
-    );
-    assert!(
-        call(
-            &db,
-            "run.start",
-            json!({"actor":[W,NEXT_SESSION],"job":"job-review-9",
-        "revision":snapshot["job"]["revision"]})
-        )
-        .await
-        .is_err()
-    );
-    let next = call(&db, "ticket.review_request", request).await.unwrap();
-    assert_eq!(next["record"]["status"], "waiting");
-    let updated = get(&db, "task", T).await;
-    let updated_handoffs = &updated["record"]["handoffs"];
-    assert_eq!(updated_handoffs[0], handoffs[0]);
-    assert_eq!(updated_handoffs[1], other_handoff);
-    assert_eq!(updated_handoffs[2]["received_by_ticket_id"], B);
-    let accepted = db.call("ticket.snapshot", json!({"id":B})).await.unwrap();
-    assert_eq!(
-        accepted["task"]["record"]["handoffs"],
-        json!([updated_handoffs[2]])
-    );
-    let other = db
-        .call("ticket.snapshot", json!({"id":"tkt-review-3"}))
-        .await
-        .unwrap();
-    assert!(other["task"]["record"].get("handoffs").is_none());
-}
-
-#[tokio::test]
 async fn snapshot_only_returns_handoffs_for_the_requested_ticket_or_job() {
     let db = database().await;
     seed(&db, &[J, K]).await;
@@ -491,22 +370,14 @@ async fn snapshot_only_returns_handoffs_for_the_requested_ticket_or_job() {
 }
 
 #[tokio::test]
-async fn ordinary_handoff_reaches_its_target_ticket_and_session() {
+async fn ordinary_handoff_reaches_its_target_ticket() {
     let db = database().await;
     seed(&db, &[J]).await;
-    let next_session = "ssn-review-2";
-    admin(
-        &db,
-        "session.create",
-        json!({"record":{"id":next_session,"worker_id":W}}),
-    )
-    .await
-    .unwrap();
-    let mut target = ticket(B, &[K]);
-    target["record"]["session_id"] = json!(next_session);
+
+    let target = ticket(B, &[K]);
     admin(&db, "ticket.create", target).await.unwrap();
-    let other = "tkt-review-3";
-    admin(&db, "ticket.create", ticket(other, &["job-review-3"]))
+    let other = "tkt-common-3";
+    admin(&db, "ticket.create", ticket(other, &["job-common-3"]))
         .await
         .unwrap();
     let note = json!({"current_ticket_id":A,"current_job_id":J,"target_ticket_id":B,
@@ -534,7 +405,6 @@ async fn ordinary_handoff_reaches_its_target_ticket_and_session() {
     .await
     .unwrap();
     let target = db.call("ticket.snapshot", json!({"id":K})).await.unwrap();
-    assert_eq!(target["ticket"]["record"]["session_id"], next_session);
     assert_eq!(target["task"]["record"]["handoffs"], json!([note]));
     let other = db
         .call("ticket.snapshot", json!({"id":other}))
@@ -554,71 +424,6 @@ async fn ordinary_handoff_reaches_its_target_ticket_and_session() {
 }
 
 #[tokio::test]
-async fn first_review_approval_closes_the_ticket_without_correction_jobs() {
-    let db = database().await;
-    seed(&db, &[J]).await;
-    let requested = execution(
-        &db,
-        "ticket.review_request",
-        json!({"id":A,
-        "revision":get(&db,"ticket",A).await["revision"],"operation":"request"}),
-    )
-    .await
-    .unwrap();
-    let approved = json!({"id":A,"revision":requested["revision"],"operation":"approval",
-        "outcome":"approved","evidence":"Verified first approval"});
-    let mut with_jobs = approved.clone();
-    with_jobs["jobs"] = json!([{"objective":"Unexpected correction","criteria":["Verified"]}]);
-    assert!(
-        execution(&db, "ticket.review_result", with_jobs)
-            .await
-            .is_err()
-    );
-    let result = execution(&db, "ticket.review_result", approved.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        result,
-        execution(&db, "ticket.review_result", approved)
-            .await
-            .unwrap()
-    );
-    assert_eq!(result["record"]["status"], "completed");
-    assert_eq!(result["record"]["jobs"].as_array().unwrap().len(), 1);
-    assert_eq!(result["record"]["review"]["outcome"], "approved");
-    assert!(get(&db, "task", T).await["record"].get("handoff").is_none());
-    assert_eq!(get(&db, "task", T).await["record"]["status"], "doing");
-}
-
-#[tokio::test]
-async fn review_with_only_out_of_scope_findings_does_not_extend_the_plan() {
-    let db = database().await;
-    seed(&db, &[J]).await;
-    let requested = execution(
-        &db,
-        "ticket.review_request",
-        json!({"id":A,
-            "revision":get(&db,"ticket",A).await["revision"],"operation":"out-of-scope-request"
-        }),
-    )
-    .await
-    .unwrap();
-    let result = execution(
-        &db,
-        "ticket.review_result",
-        json!({"id":A,
-            "revision":requested["revision"],"operation":"out-of-scope-receipt",
-            "outcome":"changes_requested","evidence":"The requested addition is outside this Ticket"
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(result["record"]["status"], "completed");
-    assert_eq!(result["record"]["jobs"].as_array().unwrap().len(), 1);
-    assert_eq!(get(&db, "task", T).await["record"]["status"], "doing");
-}
-
-#[tokio::test]
 async fn removed_progress_method_is_not_advertised_or_accepted() {
     let db = database().await;
     let methods = db.call("rpc.discover", json!({})).await.unwrap();
@@ -633,33 +438,34 @@ async fn removed_progress_method_is_not_advertised_or_accepted() {
 }
 
 #[tokio::test]
-async fn session_changes_work_during_and_after_an_optional_run() {
+async fn worker_changes_work_during_and_after_an_optional_run() {
     let db = database().await;
     seed(&db, &[J]).await;
     start(&db, J, R).await.unwrap();
     let job = get(&db, "job", J).await;
-    let transition = json!({"mode":"session","id":J,"revision":job["revision"],"status":"waiting"});
+    let transition =
+        json!({"mode":"execution","id":J,"revision":job["revision"],"status":"waiting"});
     let mut foreign = transition.clone();
-    foreign["actor"] = json!([W, "ssn-review-2"]);
+    foreign["actor"] = json!(["wkr-common-99"]);
     assert!(call(&db, "status.set", foreign).await.is_err());
     execution(&db, "status.set", transition).await.unwrap();
     assert_eq!(get(&db, "ticket", A).await["record"]["status"], "waiting");
     execution(
         &db,
         "status.set",
-        json!({"mode":"session","id":J,
+        json!({"mode":"execution","id":J,
         "revision":get(&db,"job",J).await["revision"],"status":"doing","resolved":true}),
     )
     .await
     .unwrap();
-    let completed = json!({"mode":"session","id":J,"revision":get(&db,"job",J).await["revision"],
+    let completed = json!({"mode":"execution","id":J,"revision":get(&db,"job",J).await["revision"],
         "status":"completed","criteria_met":true,"result":"Verified"});
     assert!(execution(&db, "status.set", completed).await.is_err());
     finish(&db, R).await;
     execution(
         &db,
         "status.set",
-        json!({"mode":"session","id":J,"revision":get(&db,"job",J).await["revision"],
+        json!({"mode":"execution","id":J,"revision":get(&db,"job",J).await["revision"],
         "status":"completed","criteria_met":true,"result":"Verified"}),
     )
     .await
@@ -744,20 +550,20 @@ async fn knowledge_corrections_keep_history_and_superseded_versions_are_immutabl
     );
 }
 #[tokio::test]
-async fn execution_handoff_matches_its_ticket_job_worker_and_session() {
+async fn execution_handoff_matches_its_ticket_job_and_worker() {
     let db = database().await;
     seed(&db, &[J, K]).await;
-    admin(&db, "ticket.create", ticket(B, &["job-review-3"]))
+    admin(&db, "ticket.create", ticket(B, &["job-common-3"]))
         .await
         .unwrap();
     start(&db, J, R).await.unwrap();
-    start(&db, "job-review-3", "run-review-2").await.unwrap();
-    let valid = json!({"current_ticket_id":A,"current_job_id":J,"worker_id":W,"session_id":S,"context":"Current work"});
+    start(&db, "job-common-3", "run-common-2").await.unwrap();
+    let valid =
+        json!({"current_ticket_id":A,"current_job_id":J,"worker_id":W,"context":"Current work"});
     for (field, wrong) in [
         ("current_ticket_id", B),
         ("current_job_id", K),
-        ("worker_id", "wkr-review-2"),
-        ("session_id", "ssn-review-2"),
+        ("worker_id", "wkr-common-2"),
     ] {
         for mut handoff in [valid.clone(), json!({})] {
             handoff[field] = json!(wrong);
@@ -773,8 +579,7 @@ async fn execution_handoff_matches_its_ticket_job_worker_and_session() {
     ] {
         execution(&db,"task.update",json!({"id":T,"revision":get(&db,"task",T).await["revision"],"run":R,"patch":{"handoff":handoff}})).await.unwrap();
     }
-    let other =
-        json!({"current_ticket_id":B,"current_job_id":"job-review-3","worker_id":W,"session_id":S});
+    let other = json!({"current_ticket_id":B,"current_job_id":"job-common-3","worker_id":W});
     admin(
         &db,
         "task.update",
@@ -788,7 +593,7 @@ async fn execution_handoff_matches_its_ticket_job_worker_and_session() {
         A
     );
     assert!(
-        get(&db, "run", "run-review-2").await["active"]
+        get(&db, "run", "run-common-2").await["active"]
             .as_bool()
             .unwrap()
     );
@@ -823,7 +628,7 @@ async fn paused_parent_prevents_advancement_but_allows_reporting_and_explicit_re
     }
     finish(&db, R).await;
     let before = snapshot(&db).await;
-    assert!(start(&db, J, "run-review-2").await.is_err());
+    assert!(start(&db, J, "run-common-2").await.is_err());
     assert!(
         admin(&db, "job.accept_evidence", evidence(&db, "completed").await)
             .await
@@ -882,20 +687,20 @@ async fn live_ticket_wait_resolution_requires_completion_and_preserves_pending_e
     admin(
         &db,
         "ticket.create",
-        ticket("tkt-review-3", &["job-review-3"]),
+        ticket("tkt-common-3", &["job-common-3"]),
     )
     .await
     .unwrap();
     state(
         &db,
         "ticket",
-        "tkt-review-3",
+        "tkt-common-3",
         "canceled",
         json!({"cancel_reason":"Scope canceled"}),
     )
     .await
     .unwrap();
-    for target in [B, "tkt-review-3", "tkt-review-99"] {
+    for target in [B, "tkt-common-3", "tkt-common-99"] {
         let before = snapshot(&db).await;
         assert!(execution(&db,"run.wait",json!({"id":R,"revision":get(&db,"run",R).await["revision"],"wait":{"target":target,"resolved":"2026-01-01T01:00:00Z"}})).await.is_err());
         assert_eq!(before, snapshot(&db).await);
@@ -1014,9 +819,8 @@ async fn work_changes_require_live_execution_or_explicit_authorized_management()
         ("status.set", "job", J, json!({})),
     ] {
         let mut p = json!({"id":id,"revision":get(&db,kind,id).await["revision"],"patch":patch,"status":"waiting"});
-        assert!(execution(&db, method, p.clone()).await.is_err());
         p["run"] = json!(R);
-        p["actor"] = json!([W, "ssn-review-2"]);
+        p["actor"] = json!(["wkr-common-99"]);
         assert!(call(&db, method, p.clone()).await.is_err());
         p["actor"] = json!(["stranger"]);
         assert!(call(&db, method, p.clone()).await.is_err());
@@ -1041,7 +845,6 @@ async fn work_changes_require_live_execution_or_explicit_authorized_management()
         ("status.set", "job", J, json!({})),
     ] {
         let p = json!({"id":id,"revision":get(&db,kind,id).await["revision"],"run":R,"patch":patch,"status":"doing","resolved":true});
-        assert!(execution(&db, method, p.clone()).await.is_err());
         assert!(admin(&db, method, p).await.is_err());
     }
     let no_grant = Store::connect("sqlite::memory:", true)
@@ -1063,60 +866,6 @@ async fn work_changes_require_live_execution_or_explicit_authorized_management()
             .len(),
         1
     );
-}
-
-#[tokio::test]
-async fn ended_sessions_cannot_start_retry_or_reopen_and_new_tickets_still_work() {
-    let db = database().await;
-    seed(&db, &[J]).await;
-    start(&db, J, R).await.unwrap();
-    finish(&db, R).await;
-    start(&db, J, "run-review-2").await.unwrap();
-    finish(&db, "run-review-2").await;
-    let session = get(&db, "session", S).await;
-    admin(
-        &db,
-        "session.update",
-        json!({"id":S,"revision":session["revision"],"patch":{"ended":"2026-01-01T01:00:00Z"}}),
-    )
-    .await
-    .unwrap();
-    assert!(start(&db, J, "run-review-3").await.is_err());
-    let session = get(&db, "session", S).await;
-    assert!(
-        admin(
-            &db,
-            "session.update",
-            json!({"id":S,"revision":session["revision"],"patch":{"ended":null}})
-        )
-        .await
-        .is_err()
-    );
-    state(
-        &db,
-        "ticket",
-        A,
-        "canceled",
-        json!({"cancel_reason":"Session ended after confirmed stop"}),
-    )
-    .await
-    .unwrap();
-    admin(
-        &db,
-        "session.create",
-        json!({"record":{"id":"ssn-review-2","worker_id":W}}),
-    )
-    .await
-    .unwrap();
-    let mut next = ticket(B, &[K]);
-    next["record"]["session_id"] = json!("ssn-review-2");
-    next["record"]["refs"] = json!([{"ticket_id":A,"kind":"rerun_of","note":"Previous execution stopped and effects verified"}]);
-    admin(&db, "ticket.create", next).await.unwrap();
-    call(&db,"run.start",json!({"actor":[W,"ssn-review-2"],"job":K,"revision":get(&db,"job",K).await["revision"],"safety":"Previous execution stopped and effects verified"})).await.unwrap();
-    let fresh = database().await;
-    seed(&fresh, &[J]).await;
-    admin(&fresh,"session.update",json!({"id":S,"revision":get(&fresh,"session",S).await["revision"],"patch":{"ended":"2026-01-01T01:00:00Z"}})).await.unwrap();
-    assert!(start(&fresh, J, R).await.is_err());
 }
 
 #[tokio::test]
@@ -1147,7 +896,7 @@ async fn late_evidence_resolves_only_the_named_wait_and_transitions_atomically()
         ("wait_met", json!(false)),
         ("evidence", json!("")),
         ("run_revision", json!(0)),
-        ("evidence_run", json!("run-review-99")),
+        ("evidence_run", json!("run-common-99")),
     ] {
         let mut invalid = evidence(&db, "completed").await;
         invalid[key] = value;
@@ -1183,7 +932,7 @@ async fn late_evidence_resolves_only_the_named_wait_and_transitions_atomically()
     p["mode"] = json!("management");
     assert!(call(&db, "job.accept_evidence", p).await.is_err());
     let mut p = evidence(&db, "doing").await;
-    p["actor"] = json!([W, "ssn-review-2"]);
+    p["actor"] = json!(["wkr-common-99"]);
     assert!(call(&db, "job.accept_evidence", p).await.is_err());
     let mut p = evidence(&db, "doing").await;
     p["run"] = json!(R);
@@ -1213,8 +962,8 @@ async fn late_evidence_resolves_only_the_named_wait_and_transitions_atomically()
         .await
         .is_err()
     );
-    start(&db, K, "run-review-2").await.unwrap();
-    finish(&db, "run-review-2").await;
+    start(&db, K, "run-common-2").await.unwrap();
+    finish(&db, "run-common-2").await;
     state(
         &db,
         "job",
@@ -1255,7 +1004,7 @@ async fn paused_waits_round_trip_while_unrepresentable_hidden_guards_are_rejecte
         .await
         .unwrap();
     let document = Document::parse(&value).unwrap();
-    let directory = std::env::temp_dir().join(format!("ttj-review-{}", uuid::Uuid::new_v4()));
+    let directory = std::env::temp_dir().join(format!("ttj-common-{}", uuid::Uuid::new_v4()));
     let paths = document.write_split(&directory).unwrap();
     assert!(Document::new().write_split(&directory).is_err());
     let files: Vec<_> = paths
@@ -1409,16 +1158,9 @@ async fn open_run_restoration_and_updates_require_current_job_and_completed_prer
     admin(&guarded, "document.import", json!({"documents":[held]}))
         .await
         .unwrap();
-    assert!(start(&guarded, K, "run-review-2").await.is_err());
-    let mut ended = later.clone();
-    ended["sessions"][0]["ended"] = json!("2026-01-01T01:00:00Z");
-    assert!(
-        admin(&target, "document.import", json!({"documents":[ended]}))
-            .await
-            .is_err()
-    );
+    assert!(start(&guarded, K, "run-common-2").await.is_err());
     let mut prerequisite = later;
-    let mut other = ticket(B, &["job-review-3"])["record"].clone();
+    let mut other = ticket(B, &["job-common-3"])["record"].clone();
     other["status"] = json!("todo");
     prerequisite["tickets"].as_array_mut().unwrap().push(other);
     prerequisite["tickets"][0]["depends"] = json!([B]);

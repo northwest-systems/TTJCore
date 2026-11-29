@@ -12,8 +12,8 @@
 | completed | 完了判定を満たした終端 |
 | canceled | 明示的に中止した終端 |
 
-- 担当 Session は Run の有無にかかわらず Ticket・Job の状態を更新できる。別 Session、閉じた Run の名義、終端状態からの復帰を認めない。Task の最終確定は単一 Owner が行う。
-- 開始前に担当 Session、depends の全完了、先行 Job の全終端、現在 Job、停止確認または安全条件を確認する。同じ Ticket の別 Job を同時実行しない。親 Task が paused・終端なら開始しない。別 Ticket 起因の waiting・blocked だけでは独立した作業を止めない。
+- 担当 Worker は Run の有無にかかわらず Ticket・Job の状態を更新できる。担当外 Worker、閉じた Run の名義、終端状態からの復帰を認めない。Task の最終確定は単一 Owner が行う。
+- 開始前に担当 Worker、depends の全完了、先行 Job の全終端、現在 Job、停止確認または安全条件を確認する。同じ Ticket の別 Job を同時実行しない。親 Task が paused・終端なら開始しない。別 Ticket 起因の waiting・blocked だけでは独立した作業を止めない。
 - 最初の実作業開始時は Job・Ticket・todo の親 Task を同時に doing にする。Task が waiting・blocked ならその状態と開始履歴を保持する。
 - paused は明示解除し、残る待機・障害も解消してから再開する。waiting・blocked の解除は確認可能な証拠と正本の解除条件に従う。paused・blocked から直接 completed にしない。
 - Job は criteria をすべて満たす証拠を確認して completed とし、業務上の判定は result に分離する。failed・changes_requested などの判定結果と作業の終了は両立する。依頼送信や Run の終了だけでは完了にしない。

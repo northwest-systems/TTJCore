@@ -108,7 +108,7 @@ impl Engine {
         Ok(row)
     }
     pub fn project(&self, row: &record::Model) -> Result<String> {
-        if matches!(row.kind.as_str(), "worker" | "session") {
+        if row.kind == "worker" {
             return Ok(String::new());
         }
         let mut current = row.clone();
@@ -240,17 +240,6 @@ impl Engine {
             .flatten()
             .chain(body.get("handoff").filter(|legacy| legacy.is_object()))
     }
-    fn handoffs_mut(body: &mut Value) -> &mut Vec<Value> {
-        let fields = body.as_object_mut().unwrap();
-        let legacy = fields.remove("handoff").filter(Value::is_object);
-        let handoffs = fields
-            .entry("handoffs")
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .unwrap();
-        handoffs.extend(legacy);
-        handoffs
-    }
     pub fn ticket_snapshot(&self, p: &Value) -> Result<Value> {
         let target = self.get(&text(p, "id")?)?;
         let job_scope = target.kind == "job";
@@ -278,13 +267,7 @@ impl Engine {
             let context_job = handoff["current_job_id"].as_str();
             let target = handoff["target_ticket_id"].as_str();
             let recipient = handoff["received_by_ticket_id"].as_str();
-            if recipient.or(target) == Some(ticket.id.as_str())
-                || (handoff["review"].is_object()
-                    && recipient.is_none()
-                    && target.is_none()
-                    && context_ticket.is_some()
-                    && context_ticket == ticket.body["rereview_of"].as_str())
-            {
+            if recipient.or(target) == Some(ticket.id.as_str()) {
                 return true;
             }
             let belongs_to_ticket = match context_ticket {
@@ -471,14 +454,10 @@ impl Engine {
                     .chain(reserved.iter())
                     .filter(|id| document::is_id_of(kind, id))
                     .collect();
-                let head = if kind == "session" {
-                    let worker = text(body, "worker_id")?;
-                    format!("ssn-{worker}")
-                } else {
-                    all.first()
-                        .map(|id| id.rsplit_once('-').unwrap().0.to_owned())
-                        .unwrap_or_else(|| format!("{prefix}-{}", id_series(random(), 8)))
-                };
+                let head = all
+                    .first()
+                    .map(|id| id.rsplit_once('-').unwrap().0.to_owned())
+                    .unwrap_or_else(|| format!("{prefix}-{}", id_series(random(), 8)));
                 let previous = all
                     .iter()
                     .filter_map(|id| id.rsplit_once('-'))
@@ -536,13 +515,6 @@ impl Engine {
                 Self::allowed(&body, &["id", "name"])?;
                 None
             }
-            "session" => {
-                Self::allowed(&body, &["id", "worker_id", "started", "ended"])?;
-                if self.get(&text(&body, "worker_id")?)?.kind != "worker" {
-                    return Err(rule("Session needs a Worker"));
-                }
-                None
-            }
             "project" => {
                 Self::allowed(&body, &["id", "name"])?;
                 None
@@ -597,14 +569,12 @@ impl Engine {
                         "id",
                         "task_id",
                         "worker_id",
-                        "session_id",
                         "objective",
                         "exclusions",
                         "knowledges",
                         "jobs",
                         "depends",
                         "refs",
-                        "rereview_of",
                         "artifacts",
                         "resume",
                         "status",
@@ -614,11 +584,7 @@ impl Engine {
                 if parent.kind != "task" || terminal(&parent.body) {
                     return Err(rule("Ticket needs a non-terminal Task"));
                 }
-                if body.get("worker_id").is_none() {
-                    let session = self.get(&text(&body, "session_id")?)?;
-                    body["worker_id"] = json!(text(&session.body, "worker_id")?);
-                }
-                self.check_session(&body)?;
+                self.check_worker(&body)?;
                 jobs = match body.get("jobs") {
                     None => vec![],
                     Some(value) => self.prepare_jobs(value, &mut reserved)?,
@@ -688,37 +654,17 @@ impl Engine {
         }
         Ok(())
     }
-    fn check_session(&self, body: &Value) -> Result<()> {
-        let worker = self.get(&text(body, "worker_id")?)?;
-        let session = self.get(&text(body, "session_id")?)?;
-        if worker.kind != "worker"
-            || session.kind != "session"
-            || session.body["worker_id"] != worker.id
-        {
-            return Err(rule("Ticket requires a Session belonging to its Worker"));
+    fn check_worker(&self, body: &Value) -> Result<()> {
+        if self.get(&text(body, "worker_id")?)?.kind != "worker" {
+            return Err(rule("Ticket requires a Worker"));
         }
         Ok(())
     }
     fn authorize(&self, ticket: &record::Model) -> Result<()> {
-        let expected = vec![
-            text(&ticket.body, "worker_id")?,
-            text(&ticket.body, "session_id")?,
-        ];
-        if self.actor != expected {
-            return Err(rule(
-                "Execution requires the Ticket's worker_id and session_id as actor",
-            ));
+        if self.actor != vec![text(&ticket.body, "worker_id")?] {
+            return Err(rule("Execution requires the Ticket's worker_id as actor"));
         }
-        self.check_session(&ticket.body)?;
-        if self
-            .get(&text(&ticket.body, "session_id")?)?
-            .body
-            .get("ended")
-            .is_some_and(|value| !value.is_null())
-        {
-            return Err(rule("The Ticket Session has ended"));
-        }
-        Ok(())
+        self.check_worker(&ticket.body)
     }
     fn authorize_management(&self, p: &Value) -> Result<()> {
         if p["mode"] != "management"
@@ -735,192 +681,19 @@ impl Engine {
     fn authorize_change(&self, p: &Value, target: &record::Model) -> Result<()> {
         match p.get("mode").and_then(Value::as_str) {
             Some("management") => self.authorize_management(p),
-            Some("session") if p.get("run").is_none() => {
+            None | Some("execution") => {
+                if let Some(run) = p.get("run") {
+                    return self.authorize_run(run, target);
+                }
                 let ticket = match target.kind.as_str() {
                     "ticket" => target.clone(),
                     "job" => self.parent(target)?,
-                    _ => return Err(rule("Session changes require a Ticket or Job")),
+                    _ => return Err(rule("Work changes require a Ticket or Job, or management")),
                 };
                 self.authorize(&ticket)
             }
-            None | Some("execution") => self.authorize_run(
-                p.get("run")
-                    .ok_or_else(|| rule("Execution changes require a current Run ID"))?,
-                target,
-            ),
-            _ => Err(invalid("mode must be execution, session or management")),
+            _ => Err(invalid("mode must be execution or management")),
         }
-    }
-    fn review_ticket(&self, p: &Value) -> Result<record::Model> {
-        let ticket = self.expect(p)?;
-        if ticket.kind != "ticket" || p.get("run").is_some() {
-            return Err(invalid("Review requires a Ticket and its assigned Session"));
-        }
-        text(p, "operation")?;
-        self.authorize(&ticket)?;
-        Ok(ticket)
-    }
-    fn review_request(&mut self, p: &Value) -> Result<Value> {
-        let mut ticket = self.review_ticket(p)?;
-        if ticket.body.get("review").is_some() {
-            return Err(rule("Review was already requested for this Ticket"));
-        }
-        let jobs = self.jobs(&ticket)?;
-        let mut job = self
-            .current(&ticket)?
-            .filter(|job| jobs.last().is_some_and(|last| last.id == job.id))
-            .ok_or_else(|| rule("Review requires the final planned Job to be current"))?;
-        self.startable(&job)?;
-        if !matches!(ticket.body["status"].as_str(), Some("todo" | "doing"))
-            || !matches!(job.body["status"].as_str(), Some("todo" | "doing"))
-            || self
-                .descendants(&ticket.id)
-                .iter()
-                .any(|row| row.kind == "run" && row.active)
-        {
-            return Err(rule("Review requires available work without an active Run"));
-        }
-        let mut task = self.parent(&ticket)?;
-        if let Some(source) = ticket.body["rereview_of"].as_str() {
-            let previous = self.get(source)?;
-            let handoff = Self::handoffs_mut(&mut task.body)
-                .iter_mut()
-                .find(|handoff| {
-                    handoff["current_ticket_id"] == source
-                        && handoff["review"].is_object()
-                        && handoff["received_by_ticket_id"].is_null()
-                        && handoff["target_ticket_id"]
-                            .as_str()
-                            .is_none_or(|target| target == ticket.id)
-                });
-            if ticket.started
-                || jobs.len() != 1
-                || previous.kind != "ticket"
-                || previous.parent != ticket.parent
-                || previous.body["session_id"] == ticket.body["session_id"]
-                || !self.review_corrected(&previous)?
-            {
-                return Err(rule(
-                    "Re-review must start a new Session's Ticket in the same Task using the previous review Handoff",
-                ));
-            }
-            let handoff = handoff.ok_or_else(|| {
-                rule("Re-review requires a pending Handoff for its source Ticket")
-            })?;
-            handoff["received_by_ticket_id"] = json!(ticket.id);
-            self.save(task, "review.handoff_received")?;
-        }
-        ticket.body["review"] = json!({"job_id":job.id});
-        self.mark_ticket_started(ticket.clone())?;
-        job.started = true;
-        job.flags["waiting"] = json!(true);
-        job.body["status"] = json!("waiting");
-        self.save(job, "status.changed")?;
-        self.reconcile()?;
-        Ok(self.record_view(&self.get(&ticket.id)?))
-    }
-    fn review_result(&mut self, p: &Value) -> Result<Value> {
-        let mut ticket = self.review_ticket(p)?;
-        if !ticket.body["review"].is_object() || !ticket.body["review"]["outcome"].is_null() {
-            return Err(rule("This Ticket has no pending review result"));
-        }
-        Self::task_allows_execution(&self.parent(&ticket)?)?;
-        let mut job = self.get(&text(&ticket.body["review"], "job_id")?)?;
-        if ticket.body["status"] != "waiting" || job.body["status"] != "waiting" {
-            return Err(rule(
-                "Review results require a waiting Ticket and review Job",
-            ));
-        }
-        self.ordered(&job)?;
-        let outcome = text(p, "outcome")?;
-        let evidence = text(p, "evidence")?;
-        let jobs = match outcome.as_str() {
-            "approved" if p.get("jobs").is_none() => vec![],
-            "changes_requested" if p.get("jobs").is_none() => vec![],
-            "changes_requested" => {
-                if p["within_scope"] != true {
-                    return Err(rule("Review corrections require within_scope=true"));
-                }
-                let jobs = self.prepare_jobs(&p["jobs"], &mut BTreeSet::new())?;
-                if jobs.is_empty() {
-                    return Err(invalid(
-                        "A review correction batch must contain at least one Job",
-                    ));
-                }
-                jobs
-            }
-            _ => return Err(invalid("Use approved without jobs, or changes_requested")),
-        };
-        let offset = self.jobs(&ticket)?.len();
-        self.insert_jobs(&ticket.id, offset, jobs)?;
-        ticket.body["review"]["outcome"] = json!(outcome);
-        self.save(ticket.clone(), "review.received")?;
-        job.flags["waiting"] = json!(false);
-        job.body["result"] = json!(evidence);
-        job.body["status"] = json!("completed");
-        self.save(job, "status.changed")?;
-        self.reconcile()?;
-        let updated = self.get(&ticket.id)?;
-        Self::validate("ticket", &self.record_body(&updated))?;
-        Ok(self.record_view(&updated))
-    }
-    fn review_handoff(&mut self, p: &Value) -> Result<Value> {
-        let ticket = self.review_ticket(p)?;
-        if !self.review_corrected(&ticket)? {
-            return Err(rule(
-                "Handoff requires verified completion of the review corrections",
-            ));
-        }
-        let mut task = self.parent(&ticket)?;
-        if terminal(&task.body) {
-            return Err(rule("A terminal Task cannot accept Handoff"));
-        }
-        if p["task_revision"].as_i64() != Some(task.revision) {
-            return Err(conflict());
-        }
-        let review = p
-            .get("review")
-            .filter(|review| review.is_object())
-            .ok_or_else(|| invalid("review Handoff is required"))?;
-        let mut handoff = json!({
-            "current_ticket_id":ticket.id, "worker_id":ticket.body["worker_id"],
-            "session_id":ticket.body["session_id"], "updated":self.now, "review":review
-        });
-        let handoffs = Self::handoffs_mut(&mut task.body);
-        if let Some(existing) = handoffs
-            .iter_mut()
-            .find(|item| item["current_ticket_id"] == ticket.id && item["review"].is_object())
-        {
-            if !existing["received_by_ticket_id"].is_null() {
-                return Err(rule("A received review Handoff cannot be replaced"));
-            }
-            if let Some(target) = existing.get("target_ticket_id") {
-                handoff["target_ticket_id"] = target.clone();
-            }
-            *existing = handoff;
-        } else {
-            handoffs.push(handoff);
-        }
-        Self::validate("task", &task.body)?;
-        self.save(task.clone(), "review.handoff_saved")?;
-        Ok(self.record_view(&self.get(&task.id)?))
-    }
-    fn review_corrected(&self, ticket: &record::Model) -> Result<bool> {
-        if ticket.body["status"] != "completed"
-            || ticket.body["review"]["outcome"] != "changes_requested"
-        {
-            return Ok(false);
-        }
-        let jobs = self.jobs(ticket)?;
-        Ok(jobs
-            .iter()
-            .position(|job| ticket.body["review"]["job_id"] == job.id)
-            .is_some_and(|index| {
-                index + 1 < jobs.len()
-                    && jobs[index + 1..]
-                        .iter()
-                        .all(|job| job.body["status"] == "completed")
-            }))
     }
     pub fn update(&mut self, kind: &str, p: &Value) -> Result<Value> {
         let mut row = self.expect(p)?;
@@ -942,23 +715,10 @@ impl Engine {
             "ticket" => &["depends", "refs", "artifacts", "resume", "knowledges"],
             "job" => &["result", "artifacts", "resume"],
             "worker" => &["name"],
-            "session" => &["ended"],
             "knowledge" => &["content", "status"],
             _ => return Err(rule("Runs are updated through run.finish")),
         };
         Self::allowed(patch, allowed)?;
-        if kind == "session" {
-            self.authorize_management(p)?;
-            if row.body["ended"].is_string()
-                && patch
-                    .get("ended")
-                    .is_some_and(|ended| *ended != row.body["ended"])
-            {
-                return Err(rule(
-                    "An ended Session cannot be reopened or have its end changed",
-                ));
-            }
-        }
         if terminal(&row.body) {
             return Err(rule("Terminal records cannot be changed"));
         }
@@ -1015,11 +775,7 @@ impl Engine {
                 row.body[key] = value.clone();
             }
         }
-        if kind == "ticket" && row.body["review"].is_object() {
-            Self::validate(kind, &self.record_body(&row))?;
-        } else {
-            Self::validate(kind, &row.body)?;
-        }
+        Self::validate(kind, &row.body)?;
         if matches!(kind, "task" | "ticket") && patch.get("knowledges").is_some() {
             self.validate_knowledge_refs(&row.body, &self.project(&row)?)?;
         }
@@ -1031,14 +787,13 @@ impl Engine {
                 ("current_ticket_id", json!(ticket.id)),
                 ("current_job_id", json!(job.id)),
                 ("worker_id", ticket.body["worker_id"].clone()),
-                ("session_id", ticket.body["session_id"].clone()),
             ] {
                 if row.body["handoff"]
                     .get(field)
                     .is_some_and(|value| !value.is_null() && *value != expected)
                 {
                     return Err(rule(
-                        "Execution Handoff must describe its authorized Ticket, current Job and fixed Worker/Session",
+                        "Execution Handoff must describe its authorized Ticket, current Job and fixed Worker",
                     ));
                 }
             }
@@ -1079,12 +834,13 @@ impl Engine {
         if kind == "knowledge" && row.body["status"] == "active" {
             return Err(rule("Supersede Knowledge before deleting it"));
         }
-        if matches!(kind, "worker" | "session")
-            && self.rows.values().any(|other| {
-                other.body["worker_id"] == row.id || other.body["session_id"] == row.id
-            })
+        if kind == "worker"
+            && self
+                .rows
+                .values()
+                .any(|other| other.body["worker_id"] == row.id)
         {
-            return Err(rule("Worker/Session is still referenced"));
+            return Err(rule("Worker is still referenced"));
         }
         for mut target in targets {
             if target.deleted {
@@ -1189,27 +945,6 @@ impl Engine {
         }
         let target = text(p, "status")?;
         let source = text(&row.body, "status")?;
-        if row.kind == "job" || row.kind == "ticket" {
-            let ticket = if row.kind == "job" {
-                self.parent(&row)?
-            } else {
-                row.clone()
-            };
-            if ticket.body.get("review").is_none()
-                && ticket.body["rereview_of"].is_string()
-                && target != "canceled"
-            {
-                return Err(rule("Request re-review as the first work operation"));
-            }
-            if row.kind == "job"
-                && ticket.body["review"]["job_id"] == row.id
-                && ticket.body["review"]["outcome"].is_null()
-            {
-                return Err(rule(
-                    "Use ticket.review_result to finish the pending review Job",
-                ));
-            }
-        }
         if matches!(target.as_str(), "todo" | "doing") {
             let ticket = match row.kind.as_str() {
                 "job" => Some(self.parent(&row)?),
@@ -1468,9 +1203,6 @@ impl Engine {
         }
         self.startable(&job)?;
         let ticket = self.parent(&job)?;
-        if ticket.body.get("review").is_none() && ticket.body["rereview_of"].is_string() {
-            return Err(rule("Request re-review as the first work operation"));
-        }
         if !matches!(job.body["status"].as_str(), Some("todo" | "doing"))
             || !matches!(ticket.body["status"].as_str(), Some("todo" | "doing"))
         {
@@ -1654,8 +1386,8 @@ impl Engine {
         }
         match p.get("mode").and_then(Value::as_str) {
             Some("management") => self.authorize_management(p)?,
-            None | Some("session") => self.authorize(&ticket)?,
-            _ => return Err(invalid("Evidence mode must be session or management")),
+            None | Some("execution") => self.authorize(&ticket)?,
+            _ => return Err(invalid("Evidence mode must be execution or management")),
         }
         let evidence = text(p, "evidence")?;
         let mut run = self.get(&text(p, "evidence_run")?)?;
@@ -1765,17 +1497,7 @@ impl Engine {
         row: &record::Model,
         included: &BTreeSet<String>,
     ) -> Result<(bool, bool, bool)> {
-        let recorded_review = match row.kind.as_str() {
-            "task" => self
-                .children(&row.id)
-                .iter()
-                .any(|ticket| included.contains(&ticket.id) && ticket.body["review"].is_object()),
-            "ticket" => row.body["review"].is_object(),
-            "job" => self.parent(row)?.body["review"]["job_id"] == row.id,
-            _ => false,
-        };
-        let started = recorded_review
-            || matches!(row.body["status"].as_str(), Some("doing" | "completed"))
+        let started = matches!(row.body["status"].as_str(), Some("doing" | "completed"))
             || self
                 .descendants(&row.id)
                 .iter()
@@ -1825,10 +1547,7 @@ impl Engine {
                 "An open Run must belong to the current non-terminal Job",
             ));
         }
-        self.check_session(&ticket.body)?;
-        if self.get(&text(&ticket.body, "session_id")?)?.body["ended"].is_string() {
-            return Err(rule("An open Run cannot be restored into an ended Session"));
-        }
+        self.check_worker(&ticket.body)?;
         for id in strings(&ticket.body, "depends", false)? {
             let dependency = self.raw(&id)?;
             if dependency.kind != "ticket" || dependency.body["status"] != "completed" {
@@ -1853,7 +1572,6 @@ impl Engine {
         let mut bodies = vec![];
         let mut included = BTreeSet::new();
         let mut workers = BTreeSet::new();
-        let mut sessions = BTreeSet::new();
         for row in self
             .rows
             .values()
@@ -1876,7 +1594,6 @@ impl Engine {
                     .map(|r| r.id.clone()),
             );
             workers.insert(text(&row.body, "worker_id")?);
-            sessions.insert(text(&row.body, "session_id")?);
             bodies.push(self.record_body(row));
         }
         for id in &tickets {
@@ -1930,19 +1647,10 @@ impl Engine {
                 if row.kind == "worker" {
                     workers.insert(row.id.clone());
                 }
-                if row.kind == "session" {
-                    sessions.insert(row.id.clone());
-                }
             }
         }
         value["workers"] = json!(
             workers
-                .iter()
-                .map(|id| self.get(id).map(|r| r.body))
-                .collect::<Result<Vec<_>>>()?
-        );
-        value["sessions"] = json!(
-            sessions
                 .iter()
                 .map(|id| self.get(id).map(|r| r.body))
                 .collect::<Result<Vec<_>>>()?
@@ -1963,9 +1671,6 @@ impl Engine {
         let mut pending = vec![];
         for worker in document.workers {
             pending.push(("worker", None, document::to_value(&worker), 0));
-        }
-        for session in document.sessions {
-            pending.push(("session", None, document::to_value(&session), 0));
         }
         if let Some(mut project) = document.project {
             let tasks = std::mem::take(&mut project.tasks);
@@ -2013,11 +1718,7 @@ impl Engine {
         for (kind, parent, body, order) in pending {
             let id = text(&body, "id")?;
             if let Some(old) = self.rows.get(&id) {
-                if matches!(kind, "worker" | "session")
-                    && !old.deleted
-                    && old.kind == kind
-                    && old.body == body
-                {
+                if kind == "worker" && !old.deleted && old.kind == kind && old.body == body {
                     continue;
                 }
                 return Err(conflict());
@@ -2028,15 +1729,12 @@ impl Engine {
             if let Some(parent) = &parent {
                 self.get(parent)?;
             }
-            if kind == "session" && self.get(&text(&body, "worker_id")?)?.kind != "worker" {
-                return Err(rule("Session needs a Worker"));
-            }
             if kind == "ticket" {
                 let task = self.get(&text(&body, "task_id")?)?;
                 if task.kind != "task" || (terminal(&task.body) && !terminal(&body)) {
                     return Err(rule("Ticket needs a Task"));
                 }
-                self.check_session(&body)?;
+                self.check_worker(&body)?;
             }
             let active = kind == "run" && body.get("result").is_none();
             let started = active || matches!(body["status"].as_str(), Some("doing" | "completed"));
@@ -2128,9 +1826,6 @@ impl Engine {
                 self.import(p)
             }
             "job.accept_evidence" => self.accept_evidence(p),
-            "ticket.review_request" => self.review_request(p),
-            "ticket.review_result" => self.review_result(p),
-            "ticket.review_handoff" => self.review_handoff(p),
             "task.purge" => self.purge_task(p),
             "status.set" => self.set_status(p),
             "run.start" => self.start_run(p),

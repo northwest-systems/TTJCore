@@ -47,14 +47,14 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
         serde_json::json!({"mode":"management","actor":["owner"],"reason":"Watch test","documents":[{
             "protocol":ttjcore::PROTOCOL,
             "workers":[{"id":"wkr-abcdef-1","name":"Watcher"}],
-            "sessions":[{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}],
+
             "project":{"id":"pj-abcdef-1","name":"Watch",
                 "knowledges":[{"id":"first-knowledge","content":"First context"},{"id":"second-knowledge","content":"Second context"},{"id":"task-knowledge","content":"Stored Task context"}],
                 "tasks":[{"id":"tsk-abcdef-1","title":"Watch state","criteria":["Verified"],"status":"doing","knowledges":["task-knowledge"],
                     "handoffs":[{"current_ticket_id":"tkt-abcdef-1","context":"First handoff"},{"current_ticket_id":"tkt-abcdef-2","context":"Second handoff"}]}]},
-            "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Verify","status":"doing","knowledges":["first-knowledge"],
+            "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","objective":"Verify","status":"doing","knowledges":["first-knowledge"],
                 "jobs":[{"id":"job-abcdef-1","objective":"Observe","criteria":["Verified"],"status":"doing","runs":[{"id":"run-abcdef-1","started":"2026-01-01T00:00:00Z"}]}]},
-                {"id":"tkt-abcdef-2","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Other work","knowledges":["second-knowledge"],
+                {"id":"tkt-abcdef-2","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","objective":"Other work","knowledges":["second-knowledge"],
                     "jobs":[{"id":"job-abcdef-2","objective":"Other check","criteria":["Verified"]}]}]
         }]}),
     );
@@ -131,14 +131,14 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
     assert_eq!(next(), before);
     call(
         "status.set",
-        serde_json::json!({"mode":"session","actor":["wkr-abcdef-1","ssn-abcdef-1"],"reason":"External result pending","id":"job-abcdef-1","revision":before["job"]["revision"],"status":"waiting"}),
+        serde_json::json!({"mode":"execution","actor":["wkr-abcdef-1"],"reason":"External result pending","id":"job-abcdef-1","revision":before["job"]["revision"],"status":"waiting"}),
     );
     let updated = next();
     assert_eq!(updated["job"]["record"]["status"], "waiting");
     assert!(updated["cursor"].as_i64().unwrap() > before["cursor"].as_i64().unwrap());
     call(
         "run.finish",
-        serde_json::json!({"actor":["wkr-abcdef-1","ssn-abcdef-1"],"reason":"Attempt ended","id":"run-abcdef-1","revision":updated["run"]["revision"],"result":"succeeded"}),
+        serde_json::json!({"actor":["wkr-abcdef-1"],"reason":"Attempt ended","id":"run-abcdef-1","revision":updated["run"]["revision"],"result":"succeeded"}),
     );
     let ended = next();
     assert_eq!(ended["run"]["active"], false);
@@ -307,9 +307,9 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
     let document = ttjcore::document::Document::parse(&serde_json::json!({
         "protocol":ttjcore::PROTOCOL,
         "workers":[{"id":"wkr-abcdef-1","name":"Operator"}],
-        "sessions":[{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}],
+
         "project":{"id":"pj-abcdef-1","name":"CLI files","knowledges":[{"id":"file-knowledge","content":"File context. Reason: verified requirement."}],"tasks":[{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"],"handoff":{"notes":["Check publication"]}}]},
-        "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Prepare","knowledges":["file-knowledge"],"exclusions":["Publish"],"jobs":[{"id":"job-abcdef-1","objective":"Draft","criteria":["Checked"]}]}]
+        "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","objective":"Prepare","knowledges":["file-knowledge"],"exclusions":["Publish"],"jobs":[{"id":"job-abcdef-1","objective":"Draft","criteria":["Checked"]}]}]
     })).unwrap();
     let source = first.0.join("source.json");
     document.write(&source).unwrap();
@@ -402,7 +402,7 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
     let job = call("job.get", serde_json::json!({"id":"job-abcdef-1"}));
     let run = call(
         "run.start",
-        serde_json::json!({"actor":["wkr-abcdef-1","ssn-abcdef-1"],"reason":"Check export guards","job":"job-abcdef-1","revision":job["revision"]}),
+        serde_json::json!({"actor":["wkr-abcdef-1"],"reason":"Check export guards","job":"job-abcdef-1","revision":job["revision"]}),
     );
     for (status, release) in [("paused", false), ("doing", true)] {
         let task = call("task.get", serde_json::json!({"id":"tsk-abcdef-1"}));
@@ -438,7 +438,7 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
     );
     call(
         "run.finish",
-        serde_json::json!({"id":run["record"]["id"],"revision":run["revision"],"actor":["wkr-abcdef-1","ssn-abcdef-1"],"reason":"Confirmed process stopped","result":"interrupted"}),
+        serde_json::json!({"id":run["record"]["id"],"revision":run["revision"],"actor":["wkr-abcdef-1"],"reason":"Confirmed process stopped","result":"interrupted"}),
     );
     for (option, path) in [
         ("--file", &refused_file),

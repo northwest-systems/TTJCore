@@ -10,7 +10,7 @@
 - [定義] **TTJ**：担当や環境が変わっても、作業・申し送り・知識を安全に継続する規格。
   - [任意] 単一主体・複数主体の分担・担当引き継ぎ・長寿命 Task の継続運用に使う。
   - [必須] 必要な情報を一度だけ記録する。
-  - [必須] **Task / Ticket 分離構造の単一 JSON スキーマと配列・単一オブジェクトの原則**：0〜複数があり得る項目（`workers`, `sessions`, `knowledges`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。JSON 文書のルートオブジェクトは `protocol`（`"TTJ/1.2.0"`、必須）・`workers`・`sessions`・`project`・`tickets` の5キーのみで構成し、Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledges[]`・`project.tasks[].handoffs`。`Task` の中に `tickets` は持たない）、Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離・統一する。各 `Ticket` は所属する親 Task を `task_id`（`tsk-*`、必須）で参照し、`Ticket.jobs` には ID 文字列配列ではなく `Job` オブジェクトの実体を実行順に格納する（親要素の内側に配置される `Task.project`・`Handoff.task_id` 等の逆参照は持たない）。
+  - [必須] **Task / Ticket 分離構造の単一 JSON スキーマと配列・単一オブジェクトの原則**：0〜複数があり得る項目（`workers`, `knowledges`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。JSON 文書のルートオブジェクトは `protocol`（`"TTJ/1.2.0"`、必須）・`workers`・`project`・`tickets` の4キーのみで構成し、Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledges[]`・`project.tasks[].handoffs`。`Task` の中に `tickets` は持たない）、Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離・統一する。各 `Ticket` は所属する親 Task を `task_id`（`tsk-*`、必須）で参照し、`Ticket.jobs` には ID 文字列配列ではなく `Job` オブジェクトの実体を実行順に格納する（親要素の内側に配置される `Task.project`・`Handoff.task_id` 等の逆参照は持たない）。
   - [必須] **空配列・未記載項目の省略規則とファイル分割**：すべての配列フィールドは、空配列 `[]`・1要素 `[ {...} ]`・複数要素 `[ {...}, {...} ]` のいずれも許容し、空配列 `[]` の場合はそのフィールドの記載自体を省略できる（省略時は空配列 `[]` として扱う）。また、単一オブジェクトの `project` も Ticket 分割ファイル等で記載しない場合は省略できる。これにより、100% 同一のルート JSON スキーマのまま、Task 側の管理ファイル（`protocol` と単一オブジェクト `project` 等のみを記載し `tickets` は省略）と、チケット単位の分割ファイル（`protocol` と `tickets` のみを記載し `project` 等は省略）にファイルを分けてチケット単位で排他操作する運用と、1ファイルにまとめる運用の双方を統一的に扱える。
   - [禁止] 不要な分類・専用の型・重複記入・不要な状態機械を増やす。
   - [禁止] 特定の Agent・Bot・オーケストレーター実装への依存を TTJ へ組み込む。
@@ -35,10 +35,8 @@
   - [禁止] 人間・Bot・Agent・AI・Service 等の種別分類を業務上の作業主体として区別する。
   - [禁止] `owner_type` や Worker 種別を必須にする、または Worker 種別で Job・Ticket の状態遷移や達成判定を分岐させる。
   - [定義] 認証方法や実行環境ごとの設定は外部環境側で管理し、TTJ に持ち込まない。
-- [定義] **Session**：Worker が実際の作業実行を行う単位。
-  - [必須] 一意に識別できる `id`（接頭辞 `ssn-`）と、所属する Worker を参照する `worker_id`（`wkr-*`）を持つ。
-  - [定義] 同じ Worker が複数の Session を持て、各 Session を個別に識別できる。
-  - [禁止] Session の終了・切断・変更によって既存 Ticket の `worker_id` や `session_id` を書き換える。
+
+
 - [定義] **Project**：作業と長期知識を保持する継続的な領域。
   - [必須] ルートの単一オブジェクト `project` として `id`（接頭辞 `pj-`）と意味の分かる `name` で識別する（任意で `knowledges[]`・`tasks[]` を保持し、Ticket 分割ファイル等で記載しない場合は `project` 自体を省略可）。
   - [例] リポジトリ1つは粒度の目安。
@@ -52,16 +50,16 @@
   - [必須] 期限を記載する場合はタイムゾーン付きの ISO 8601 日時を使う。
   - [定義] 期限の超過そのものは作業状態の遷移条件にしない。
   - [定義] Task は個々の Ticket のライフサイクルより長く存在できる。
-  - [禁止] 修正・再実行・再レビューによる Ticket 増加を理由に新しい Task を作成・増殖させる。
+  - [禁止] 追加作業による Ticket 増加を理由に新しい Task を作成・増殖させる。
   - [禁止] Ticket の完了数だけで Task の達成率や目標達成を決定する。
-- [定義] **Ticket**：単一 Worker の単一 Session が担当する、一方向の作業単位。
-  - [必須] ルート直下の `tickets[]` の要素として配置され、`id`（接頭辞 `tkt-`）・`task_id`（所属する親 Task の ID `tsk-*`）・`worker_id`・`session_id`・`objective`・`jobs`（`Job` オブジェクトの配列、空配列時は省略可）を持つ。
-  - [必須] `task_id` で単一の親 Task（`tsk-*`）に属し、存在する単一の `Worker.id`（`wkr-*`）を `worker_id` で、その Worker に属する単一の `Session.id`（`ssn-*`）を `session_id` で参照し、`jobs` に `Job` 実体を実行順に格納する（ID 文字列配列による実体分離は行わない）。
+- [定義] **Ticket**：単一 Worker が担当する、一方向の作業単位。
+  - [必須] ルート直下の `tickets[]` の要素として配置され、`id`（接頭辞 `tkt-`）・`task_id`（所属する親 Task の ID `tsk-*`）・`worker_id`・`objective`・`jobs`（`Job` オブジェクトの配列、空配列時は省略可）を持つ。
+  - [必須] `task_id` で単一 Task に属し、`worker_id` で存在する単一 Worker を指定する。`jobs` に Job 実体を実行順に格納する。
   - [任意] その Ticket で「やらないこと（対象外・除外事項）」を `exclusions`（文字列の配列：空配列時は省略可）に明記し、LLM や担当者間の認識すり合わせの精度を上げる（`exclusions` は `Ticket` にのみ配置し、`Job` や他のエンティティには配置しない）。
   - [禁止] 実行時に `Ticket.exclusions` に記載された対象外・除外事項の作業を行う。
   - [定義] Ticket は短命でよく、次 Ticket が未作成でも終了・アーカイブできる。
   - [定義] 終了判定は Job の状態から行い、独自の `criteria` は持たない。
-  - [禁止] 会話・Session・接続・Run の終了だけで Ticket を完了にする。
+  - [禁止] 会話・接続・Run の終了だけで Ticket を完了にする。
 - [必須] 作業の最小単位は Job とし、進捗率・進捗メッセージ・現在作業を別途記入しない。現在作業は Job の順序と状態から取得する。
 - [定義] **Job**：`criteria` を証拠に照らして完了可否を判定する最小実行単位。
   - [必須] `tickets[].jobs[]` の要素として配置され、`id`（接頭辞 `job-`）・`objective`・`criteria`（および任意の `instructions`・`status`・`result`・`artifacts`・`resume`・`runs`）を持つ。`runs` は実行試行 `Run` オブジェクトの配列とし、未実行等の空配列時は省略できる。
@@ -76,37 +74,24 @@
   - [任意] 証拠には、画面の目視確認、文書との照合、承認記録、測定値、コマンドの実行結果など、条件に合うものを使う。
   - [禁止] 同じ目標・成果物・確認条件を別の欄へ転記させる。
 - [定義] **識別**：`id` は保存中のレコードを一意に参照する値。
-  - [必須] Project・Task・Ticket・Job・Run の ID は `<接頭辞>-<英数字6桁または8桁>-<正の連番>` とする。新規 Worker は `wkr-<固有の英数字9桁>`、新規 Session は `ssn-<Worker ID>-<Worker 内の正の連番>` とする。連番は1始まりで先頭にゼロを付けない。例は `wkr-01234abcd` と `ssn-wkr-01234abcd-10`。既存の Worker・Session ID は保持する。
-  - [例] Project: `pj-a1b2c3d4-1`、Task: `tsk-e5f6a7b8-1`、Ticket: `tkt-c9d0e1f2-1`（連番: `tkt-c9d0e1f2-2`）、Job: `job-1a2b3c4d-1`（連番: `job-1a2b3c4d-2`）、Run: `run-5e6f7a8b-1`（連番: `run-5e6f7a8b-2`）、Worker: `wkr-01234abcd`、Session: `ssn-wkr-01234abcd-1`（次の Session: `ssn-wkr-01234abcd-2`）。
+  - [必須] Project・Task・Ticket・Job・Run の ID は各接頭辞と英数字6桁または8桁の系列、1始まりの正の連番をハイフンでつなぐ。新規 Worker は `wkr-<固有の英数字9桁>` とする。既存の Worker ID と参照は保持する。
+  - [例] Project: `pj-a1b2c3d4-1`、Task: `tsk-e5f6a7b8-1`、Ticket: `tkt-c9d0e1f2-1`（連番: `tkt-c9d0e1f2-2`）、Job: `job-1a2b3c4d-1`（連番: `job-1a2b3c4d-2`）、Run: `run-5e6f7a8b-1`（連番: `run-5e6f7a8b-2`）、Worker: `wkr-01234abcd`。
   - [必須] Project と Worker は対象を判別できる名称（`name`）を持つ。
-  - [任意] 上記7種以外の他レコード（知識・監査記録等）の ID 形式・発行方法・保存先は運用で決める。
-  - [禁止] 同じ ID を複数のレコードへ割り当てる、または Project・Task・Ticket・Job・Run・Worker・Session に指定外の ID 形式・接頭辞を使う。
+  - [任意] 上記6種以外の他レコード（知識・監査記録等）の ID 形式・発行方法・保存先は運用で決める。
+  - [禁止] 同じ ID を複数のレコードへ割り当てる、または Project・Task・Ticket・Job・Run・Worker に指定外の ID 形式・接頭辞を使う。
 - [定義] **記入形式**：各階層は単一ルートスキーマの中でそれぞれ必要な情報だけを持つ。
   - [必須] 単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledges[]`・`project.tasks[].handoffs`）とルート直下の `tickets[].jobs[].runs[]`（各 `Ticket` に `task_id` 必須）の分離スキーマに従う（ルートの `project` を配列 `projects` にしたり、`Task` の内側に `tickets` を置いたり、ルート直下に `tasks`・`jobs`・`runs`・`handoff`・`knowledges` を置いたり、`Ticket.jobs` を ID 文字列配列にして実体を外に出したりしない）。
   - [禁止] 共通化のために全階層へ同じ項目を追加する。
-  - [定義] フィールドと記入例およびファイル分割時のサンプルは [JSON参照形式](json-format.md) に、代表的な場面ごとの状態遷移とサンプルパターンは [代表ユースケースとサンプルパターン](use-cases.md) に示す。
+  - [定義] フィールドと記入例およびファイル分割時のサンプルは [JSON参照形式](json-format.md) に、代表的な場面ごとの状態遷移とサンプルパターンは [代表ユースケースとサンプルパターン](usecases/README.md) に示す。
 
-## 3. 単一 Owner 原則と担当セッションの固定
+## 3. 単一 Owner 原則と担当 Worker
 
-- [定義] **単一 Owner 原則**：Project および Task の状態の最終確定者を単一 Owner に固定する。
-- [定義] **Ticket の担当固定**：`Ticket.worker_id`（`wkr-*`）と `Ticket.session_id`（`ssn-*`）は、その Ticket と配下の全 Job を実行する単一の担当 Worker および担当 Session を表す。
-  - [必須] Ticket 作成時に存在する単一の `Worker.id` を `worker_id` に、その Worker の単一の `Session.id` を `session_id` に指定する。
-  - [禁止] 1つの Ticket に複数の Worker や複数の Session を設定する。
-  - [禁止] Job ごとに独立した担当を設定する。
-  - [禁止] 同じ Ticket の担当（`worker_id`・`session_id`）を途中で変更・挿げ替える、または別 Session・別 Worker で同一 Ticket を実行する。
-  - [定義] 同じ Worker（および同じ Session）が複数の Ticket を担当することは許可する。
-- [必須] **別 Worker・別 Session の作業と再開不可時の引き継ぎ**：別 Worker に独立作業や追加依頼を行う場合、または担当 Session が無応答・再開不可となった場合は、既存 Ticket の持ち主を付け替えるのではなく、新しい Ticket を作成して新しい Session で稼働させる。
-  - [必須] 再開不可となった旧 Ticket は停止・安全確認の上で `status: "canceled"`（`cancel_reason` 必須）として閉じ、同一 Task 配下に起票した新規 Ticket の `refs` で旧 Ticket を参照し、必要に応じて `Handoff` で作業文脈を引き継ぐ。
-  - [必須] レビュー・調査・承認・操作依頼・依頼先からの追加依頼も通常の Ticket と Job で表現する。
-  - [禁止] `Request` を独立した業務オブジェクトとして導入する。
-  - [定義] 同じ条件であれば、どの Worker が担当しても状態遷移と達成判定は同一とする。
-- [定義] **Worker と Session の分離**：責任主体（Worker）と実行単位（Session）を明確に分ける。
-  - [禁止] 同じ Worker に属することを理由に、`Ticket.session_id` と異なる別 Session がその Ticket を無断実行する。
-  - [必須] `Ticket.session_id` と一致しない Session からの作業実行・状態更新は、同一 Worker であっても拒否する。
-- [定義] **直列性**：同じ Ticket 内で同時に進める Job は最大1つとし、定義順に一方向で進行する。
-  - [禁止] 同じ Ticket の別 Job を同時実行する。
-  - [禁止] 同じ試行の再送を二重実行する。
-- [定義] **v1.0.0 からの廃止事項**：旧 `assignee`、同一 Job の共同作業の仕組み、同一 Ticket の担当交代、Job 内の複雑な試行状態管理、Task 完了後も残る恒久 `Ticket.handoffs` は v1.1.0 で廃止する。
+- [定義] Project・Task の状態の最終確定者は単一 Owner とする。
+- [必須] Ticket は `worker_id` で単一 Worker を担当として指定し、配下 Job の実行主体もその Worker とする。担当外 Worker の更新を拒否する。
+- [禁止] Ticket に複数担当や Job ごとの担当を設定する。別 Worker へ独立作業を依頼する場合は通常の別 Ticket を使う。
+- [定義] Session・会話・接続の管理は TTJWeb などの利用環境が持つ。TTJ は Session レコード、Session ID、`Ticket.session_id` を持たない。
+- [必須] 会話の切断・終了・外部セッションの引き継ぎだけを理由に、TTJ の Ticket・Job・実行計画を作り直したり中止したりしない。
+- [必須] 再開時は担当 Worker、既存 Ticket・Job、成果・状態・停止位置を読み直し、残る制約と実行の安全を確認して継続する。同じ Ticket の別 Job を同時実行しない。
 
 ## 4. 固定計画と Ticket 増加への対応
 
@@ -114,18 +99,17 @@
   - [必須] `Ticket.jobs` に `Job` オブジェクトを実行順に格納する。
   - [必須] Job 列の結果で Ticket の `objective` を達成できることを確認する。
   - [任意] 正式作成前の Draft やテンプレートを編集する。
-- [禁止] **確定後の変更**：Ticket 確定後に担当セッション（`worker_id`・`session_id`）と作業定義を変更しない。着手後の目的・完了条件・対象外を固定する。
+- [禁止] **確定後の変更**：Ticket 確定後に担当 Worker（`worker_id`）と作業定義を変更しない。着手後の目的・完了条件・対象外を固定する。
   - [禁止] Job の削除・移動・並べ替え、`objective`・`exclusions`・`criteria`・`instructions` の実質変更、完了済み Job への巻き戻し・再入力。
   - [任意] 状態・結果・成果物参照・中止理由・管理記録を更新する。
-- [必須] **レビュー境界**：1 Ticket は固定の 1 Session で、1 回のレビュー依頼、結果受領、同じ完了条件に収まる修正と検証を扱う。初回承認ならその Ticket の処理を終える。Ticket の処理終了と Task の成果達成は別に確定する。
-  - [必須] 差し戻し受領と同時に、必要な修正 Job を Ticket の末尾へ一括追加できる。追加は Ticket につき 1 回まで。同じ受領の再送には元の結果を返し、別の 2 回目は Core が拒否する。これが確定後に Job を追加できる唯一の経路となる。
-  - [必須] 再レビューは同じ Task の後続 Ticket に引き継ぎ、新しい Session の最初の作業操作として依頼する。修正の検証後に PR、修正後コミット、各指摘への対応と検証結果、次に確認する点を Task の Handoff に記録する。
-- [必須] **追加・再実行**：範囲外の指摘は採用する場合に別 Ticket とする。再実行・再開不可時の引き継ぎ・想定外の作業も同一 Task 配下の新 Ticket として扱う。
+
+
+- [必須] **追加・再実行**：範囲外の指摘は採用する場合に別 Ticket とする。再実行・想定外の作業も同一 Task 配下の新 Ticket として扱う。
   - [禁止] 終端 Task へ新 Ticket を追加する。
   - [禁止] 修正・再実行を理由に新しい Task を増殖させる。
   - [推奨] Ticket の Job 数や作業量に上限を設ける。
-- [定義] **Ticket 増加への対策**：修正・再実行・再レビュー・引き継ぎによる Ticket 増加を許容しつつ、Worker 種別を問わず起票と管理の負荷を最小化するため、準拠する実装・運用は次の機能を備える。
-  - [必須] **Ticket テンプレート**：確定前は編集可能とし、確定後の Job 列にはレビュー差し戻し時の一括末尾追加だけを認める。
+- [定義] **Ticket 増加への対策**：追加作業・担当 Worker の変更による Ticket 増加を許容しつつ、Worker 種別を問わず起票と管理の負荷を最小化するため、準拠する実装・運用は次の機能を備える。
+  - [必須] **Ticket テンプレート**：確定前は編集可能とし、確定後は Job 列を固定する。
   - [必須] **標準 Job 列**：反復する工程を再利用可能な標準定義として提供する。
   - [必須] **後続 Ticket 生成支援**：前 Ticket の成果物・結果・中止理由を引き継いだ新 Ticket 起票を支援する。
   - [必須] **前 Ticket の成果物参照と中止理由参照**：`refs`・`artifacts`・`cancel_reason` により重複作業と文脈断絶を防ぐ。
@@ -143,7 +127,7 @@
 - [定義] `doing`：対象または配下が着手済みで未終了。
   - [定義] プロセスが現在動いている必要はない。
 - [定義] `waiting`：Task・Ticket・Job が現行計画に含まれる外部結果・前提条件の成立を待機している状態。
-  - [例] Task 全体の外部承認・計画イベント待ち、前提 Ticket の完了待ち、レビュー・承認結果待ち、外部コマンドや複合スクリプト内の操作結果待ち。
+  - [例] Task 全体の外部承認・計画イベント待ち、前提 Ticket の完了待ち、外部の確認結果待ち、外部コマンドや複合スクリプト内の操作結果待ち。
   - [禁止] 待機対象の実装種類や Worker 種別によって状態遷移を分岐させる。
 - [定義] `paused`：明示的な判断による保留。
   - [必須] 実行再開には明示解除と、残る待機・障害の解消が必要。
@@ -153,7 +137,7 @@
 - [定義] `canceled`：権限を持つ主体が中止した終端状態。
 - [定義] **status と result の分離**：`status` は進行状態、`result` は確認された作業結果・業務判定を表す。
   - [必須] Job の完了（`status: "completed"`）と業務上の判定結果（`result`：`approved`・`changes_requested`・`passed`・`failed` 等）を分離して記録する。
-  - [例] レビュー Job が `status: "completed"` かつ `result: "changes_requested"`、テスト実行 Job が `status: "completed"` かつ `result: "failed"` であることはいずれも有効な状態。
+  - [例] 検証 Job が status: "completed" かつ result: "failed" であることは有効であり、検証作業の完了と対象の合否を分けて記録する。
   - [必須] 依頼を送信しただけ、または `Run` が終了しただけでは Job を `completed` にせず、確認可能な証拠に基づき `criteria` を満たした時点で完了とする。
   - [必須] 結果（`changes_requested`・`failed` 等）に応じて修正や再実行が必要な場合は、完了済み Job を巻き戻さず新しい Ticket を作成する。
   - [定義] 異常終了や中断時は `result` に `interrupted`・`error` 等の結果を残し、継続不能なら理由を記録して Ticket を `canceled` とする。
@@ -188,17 +172,17 @@
 ### 5.2. ガードと操作種別ごとの認可
 
 - [必須] **遷移の検証**：通常経路または Ticket の集約規則、親子規則、および操作種別に応じた認可条件を満たす。拒否時は正本を一切変更しない。
-  - [禁止] 定義外の状態・遷移、および対象 Ticket の担当外 Session や閉じた `Run.id` からの状態遷移。
+  - [禁止] 定義外の状態・遷移、および対象 Ticket の担当外 Worker や閉じた `Run.id` からの状態遷移。
   - [定義] 同じ状態での説明・履歴更新は状態遷移に含めない。
 - [必須] **実行操作の認可**：
-  - [必須] **Session による状態変更**：担当 Session は、Run の有無にかかわらず、同じ状態遷移・順序・完了判定のガードで Ticket・Job の状態を変更できる。Task の最終確定は単一 Owner が行う。
-  - [必須] **Run 開始操作**：実行 Session が対象 Ticket の `worker_id`（`wkr-*`）および `session_id`（`ssn-*`）と一致する適格 Session であり、対象現在 Job、開始状態ガード（対象 Ticket/Job が `todo` または `doing`、前提 `depends` 全 `completed`、親 Task が `paused`・終端でない）、および同一 Ticket で他に未終了の有効な `Run` が存在しないことを検証して新しい `Run`（`run-*`）を開始する。
-  - [必須] **Run の実行更新・結果確定操作**：対象 Ticket の `worker_id`・`session_id` と一致する Session であり、対象現在 Job で現在稼働中の有効な `Run.id` であることを照合する。閉じた旧 `Run.id` や別 Session からの更新は拒否する。
+  - [必須] **Worker による状態変更**：担当 Worker は Run の有無にかかわらず、同じ遷移・順序・完了判定のガードで Ticket・Job の状態を更新できる。Task の最終確定は単一 Owner が行う。
+  - [必須] **Run 開始操作**：担当 Worker、現在 Job、前提 depends の全完了、親 Task が paused・終端でないこと、対象 Ticket・Job が todo または doing であること、同じ Ticket に別の有効 Run がないことを確認する。
+  - [必須] **Run の実行更新・結果確定操作**：担当 Worker と対象現在 Job に属する有効 Run を照合する。閉じた旧 Run や担当外 Worker の更新を拒否する。
 - [必須] **管理・評価・証拠取り込み操作の認可**：すべての経路で認可主体の検証・終端状態（`completed`/`canceled`）の復活禁止・監査記録（操作主体・時刻・理由・対象・変更前後）を必須適用する。
   - [必須] **管理操作**：単一 Owner（または権限を持つ運用主体）による Task・Ticket・Job の明示保留（`paused`）・明示解除・中止（`canceled`）・障害解消確認後の `blocked` 復帰・依存変更・範囲変更。
   - [必須] **Task 計画内待機操作（Run を持たない Task）**：単一 Owner（または権限を持つ運用主体）が、Run を持たない Task を外部承認・計画イベント待ちとして `waiting` に遷移させる（解除条件を正本 `Task.resume` または管理履歴へ必須保存）。承認・イベントの確認可能な証拠が到着した際は、証拠を照合して `waiting` を解除し、未着手なら `todo`・着手済みなら `doing`、Task 完了条件（Ticket が1件以上すべて終端し全 `criteria` 成立）を満たしていれば `completed` へ原子的に確定する。
   - [必須] **依存評価操作**：`depends` に基づく未着手 Ticket の `todo ↔ waiting` および前提 Ticket 中止に伴う `blocked` 遷移。前提 Ticket の確定状態に基づいて決定的に評価する（依存解除の `waiting → todo` のみを行い、Run を自動開始しない）。
-  - [必須] **証拠取り込み操作**：Run 終了後に到着した確認可能な外部応答・証拠の取り込み。対象 Ticket が `paused`・`blocked`・終端でなく、現在 Job が `waiting` または `doing` である場合に、担当 Session または検証済み証拠を取り込む認可済み主体が、現在 Job の `criteria`・待機条件を照合して `completed`（`result` 確定）または待機解除（`waiting → doing` / `todo`）を原子的に確定する。閉じた旧 `Run.id` 名義からの直接更新は拒否する。
+  - [必須] **証拠取り込み操作**：Run 終了後に到着した確認可能な外部応答・証拠の取り込み。対象 Ticket が `paused`・`blocked`・終端でなく、現在 Job が `waiting` または `doing` である場合に、担当 Worker または検証済み証拠を取り込む認可済み主体が、現在 Job の `criteria`・待機条件を照合して `completed`（`result` 確定）または待機解除（`waiting → doing` / `todo`）を原子的に確定する。閉じた旧 `Run.id` 名義からの直接更新は拒否する。
 - [必須] `todo`：制約が解消し、対象と配下が未着手。
 - [必須] `doing`：開始可能で、待機・保留・障害が解消している。
   - [必須] `todo` からは開始記録を同時確定し、他の状態からは開始履歴がある。
@@ -285,7 +269,7 @@
   - [禁止] `refs` を開始条件・完了待機・状態遷移の制約として解釈する。
   - [任意] 参照要素には `ticket_id` と任意の補足ラベル（`kind`：`derived_from`・`fixes`・`rerun_of`・`related` 等）や短文メモ（`note`）を記載する。
   - [禁止] `refs` の `kind` によって業務ロジックや状態遷移を分岐させる。
-- [定義] **課題対応・修正・再実行**：ブロックされた課題の解消、差し戻しへの修正、異常終了や Session 再開不可からの再実行はいずれも通常の新 Ticket で行う。
+- [定義] **課題対応・修正・再実行**：ブロックされた課題の解消、差し戻しへの修正、計画外の再実行はいずれも通常の新 Ticket で行う。
   - [必須] 元 Ticket が継続不能な場合は、`cancel_reason` を記録して `canceled` とし、新 Ticket の `refs` で元 Ticket を参照する。
   - [必須] 元 Ticket が継続可能で一時的に `blocked` となった場合は、元 Ticket の正本（`resume`・管理履歴）に障害内容と解除条件を記録し、修復用新 Ticket の `refs` に元 Ticket を記録して、元 Ticket 側で実際の課題解消を確認してから再開する。
   - [推奨] 修復用 Ticket を、元 Ticket の処理完了待ち（`depends`）にしない。
@@ -299,7 +283,7 @@
   - [必須] `Run` は `Job` にかかる実行試行であるため、`Job` の外に出さず、各 `Job` オブジェクトの内部フィールド `runs`（`tickets[].jobs[].runs[]`：未実行等の空配列時は `[]` または記載省略）として保持する。
   - [必須] `id`（接頭辞 `run-`）と `started`（実作業開始時刻 ISO 8601）を必須記録する。
   - [必須] Run は実行中であれば `result`（および `ended`）がまだ無く、終了確定時に `result`（`succeeded`・`failed`・`canceled`・`interrupted`・`error` 等）を必須記録し、終了時刻を確認できる場合は `ended` も記録する。
-  - [禁止] `Run` 内に外出し用の逆参照（`ticket_id`・`job`・`worker_id`・`session_id` および `Run.wait.job_id`）を重複記載する。
+  - [禁止] `Run` 内に外出し用の逆参照（`ticket_id`・`job`・`worker_id` および `Run.wait.job_id`）を重複記載する。
   - [必須] 同一 Ticket で同時に稼働する有効な実行試行（`Run`）は最大1つとする。
   - [必須] 正常終了・異常終了・Job 単独中止・Ticket 中止により Run が終了確定した時点でその `Run.id` を即座に閉じ、閉じた `Run.id` からの後着結果・業務状態更新・Handoff 更新を拒否する。
   - [定義] 独立した `Execution` や `Attempt` オブジェクトを別途設けず、`Run` を実行試行の正本として統一する。
@@ -311,14 +295,14 @@
   - [定義] 細かな内部関数やコマンドすべてを個別の Job として定義する必要はないが、各 Job の完了判定には確認可能な証拠が必要。
   - [必須] 複合スクリプト内の外部操作待ちも通常の `waiting` で扱い、待機対象の Worker 種別は問わない。
   - [任意] 独立作業が必要なら別 Worker を担当とする別 Ticket を生成し、単純な操作結果の通知で完結するなら必ずしも別 Ticket を作らない。
-  - [必須] 異常終了や Session 再開不可で継続不能となった場合は `cancel_reason` を記録して Ticket を `canceled` とし、元 Ticket は再開せず、修正・再実行は新 Ticket で管理する。
+  - [必須] 作業計画が継続不能な場合にだけ、理由を記録して Ticket の中止を判断する。会話・接続の切断だけでは中止せず、同じ Ticket を継続する。
   - [必須] 障害注入等の副作用を持つスクリプトでは、Ticket の中止と環境復旧を分離し、実行停止時または中断前に開始済みの外部操作がある場合に副作用が残存している可能性があるなら、安全確認・環境復旧の完了まで後続の危険な実行を禁止・保留する。
 
-### 8.2. 同一 Ticket・同一 Session 内での Job 再試行
+### 8.2. 同一 Ticket・同一 Worker 内での Job 再試行
 
-- [必須] **回復可能な中断と再試行**：同一 Ticket・同一 Session 内で一時的なエラーやタイムアウトにより 1 回目の `Run` が `result: "failed"` 等で終了したものの、同じ作業計画のまま回復可能である場合は、計画の破綻と区別する。
+- [必須] **回復可能な中断と再試行**：同一 Ticket・同一 Worker 内で一時的なエラーやタイムアウトにより 1 回目の `Run` が `result: "failed"` 等で終了したものの、同じ作業計画のまま回復可能である場合は、計画の破綻と区別する。
   - [必須] 元の Ticket・Job の `status` が `doing` ならその状態を維持し、失敗した旧 `Run` に `result: "failed"`（および確認できれば `ended`）を記録して閉じる。
-  - [必須] 前の実行が停止（または残存副作用がない安全条件）していることを確認した上で、同一 Ticket・同一 Session で当該 Job の `runs` 配列に新しい `Run`（`run-*`）を追加して再試行する。
+  - [必須] 前の実行が停止（または残存副作用がない安全条件）していることを確認した上で、同一 Ticket・同一 Worker で当該 Job の `runs` 配列に新しい `Run`（`run-*`）を追加して再試行する。
   - [禁止] Run の 1 回の終了・失敗だけで即座に Job や Ticket の完了・中止・ブロックを判断する。
   - [禁止] 計画された再試行・タイムアウト処理が残る間、時間超過だけで `blocked` にする。
   - [禁止] 監視の再接続や同一操作の再送だけで、別の `Run` として二重登録する。
@@ -327,34 +311,30 @@
   - [任意] `priority` を開始順の判断材料にする。
   - [禁止] 低い優先度だけで `paused` にする。
 
-### 8.3. Worker / Session 再開不可時の旧 Ticket 中止と新規 Ticket 起票
+### 8.3. 会話・接続の切断後の継続
 
-- [必須] **担当セッション不変の原則**：1つの Ticket の担当（`worker_id`・`session_id`）は途中で変わらない。担当 Worker または担当 Session が無応答・再開不可となった場合は、既存 Ticket の `worker_id` や `session_id` を付け替えるのではなく、旧 Ticket を閉じて新規 Ticket を起票し、新しい Session で稼働させる。
-- [必須] **新規 Ticket 引き継ぎの可否条件**：
-  - [禁止] 前の実行が稼働中または停止未確認の状態で旧 Ticket を強制引き継ぎする（Handoff の閲覧は可）。
-  - [必須] 前の実行が停止（または残存副作用がない安全条件）していることを確認できた場合のみ、旧 Ticket を中止して新規 Ticket へ引き継ぐ（停止前に開始された外部操作や副作用の残存が疑われる場合は安全確認・復旧完了まで保留）。
-- [必須] **旧 Ticket の閉鎖と新規 Ticket の作成手順**：
-  1. 前の実行が停止（または残存副作用がない安全条件）していることを確認した上で、旧 Run を終了（`result: "canceled"` または `"interrupted"` 等、確認できれば `ended` を記録）して閉鎖する。
-  2. 旧 Ticket（および未完了の Job）を中止理由（`cancel_reason`）付きで `status: "canceled"` として終端化・閉鎖する（旧 Ticket の `worker_id`・`session_id` および完了済み Job の成果はそのまま保持する）。
-  3. 同一 Task 配下に、新しい担当セッション（別 Worker の `wkr-*` / `ssn-*`、または同一 Worker の新しい `ssn-*`）を持つ新規 Ticket（`tkt-*`）を起票し、`refs`（`kind: "derived_from"` や `"rerun_of"` 等）で旧 Ticket を参照し、必要に応じて Task の揮発性 `Handoff` で作業文脈を引き継いで新 Session で `Run` を開始する。
+- [必須] 会話や接続が途切れても、作業が継続可能なら同じ Ticket と未完了 Job を維持する。完了済みの作業を再作成・再実行しない。
+- [定義] 外部セッションの再接続・引き継ぎは利用環境で扱う。TTJ の担当 Worker が同じであれば、Session の変更を TTJ の作業変更として扱わない。
+- [必須] 前の実行が動いていないか、停止確認または残存副作用がない安全条件を確認する。有効な Run が残る場合は実状態と照合し、二重実行しない。
+- [必須] 指定 Ticket の Knowledge・Handoff と、正本の結果・成果物・再開条件を読み、既存の作業位置から続行する。
+- [必須] 作業計画自体が継続不能な場合は、権限を持つ主体が理由と証拠に基づき中止を判断する。切断だけで canceled にしない。
 
 ## 9. Handoff と長期知識
 
 ### 9.1. Task 所属の揮発性 Handoff
 
 - [定義] **Handoff**：`Task.handoffs`（`Handoff[]`、空の場合は省略可）に保持する揮発性の申し送り。受け渡し前の複数件や、異なる作業スコープの複数件を同じ Task に保持できる。
-  - [必須] 再レビューの申し送りは修正元 Ticket ごとに保持する。後続 Ticket が再レビューを依頼したときに、対応する1件だけに受領先 Ticket ID を記録する。
   - [必須] 申し送りは、作業継続、担当交代、再試行、障害対応後の再開などで使う。受け手の Ticket が決まったら `target_ticket_id` で同じ Task の Ticket を指定できる。
   - [必須] Ticket または Job の作業文脈には、対象に結びつく申し送りと、その Ticket 宛ての申し送りを渡す。Job を指定した場合は Ticket 共通の分と対象 Job の分を渡す。
   - [互換] 旧形式の `Task.handoff` は1件の申し送りとして読み取る。
-  - [必須] `Task` の内側に配置されるため逆参照の `Handoff.task_id` は持たず、内部キーとして状況に応じて `current_ticket_id`（`tkt-*`）・`worker_id`（`wkr-*`）・`session_id`（`ssn-*`）・`current_job_id`（`job-*`）・`context`・`stop_position`・`blockers`・`notes`・`updated` を保持する（`blockers`・`notes` は空配列時は省略可）。
-  - [必須] Task への参照権限を持つ複数の Session が同時に閲覧できる。
+  - [必須] `Task` の内側に配置されるため逆参照の `Handoff.task_id` は持たず、内部キーとして状況に応じて `current_ticket_id`（`tkt-*`）・`worker_id`（`wkr-*`）・`current_job_id`（`job-*`）・`context`・`stop_position`・`blockers`・`notes`・`updated` を保持する（`blockers`・`notes` は空配列時は省略可）。
+  - [必須] Task への参照権限を持つ複数の利用者 が同時に閲覧できる。
   - [必須] 閲覧権限と実行権限を厳格に分離し、Handoff を閲覧できることを Ticket の実行権限と同一視しない。
   - [禁止] Handoff 自体にコマンド実行機能や状態遷移を直接引き起こす機能を持たせる。
   - [定義] **揮発性と Task 完了時の消去**：Handoff は正本から得られる現在状況の要約表示と揮発性の補足キャッシュであり、正式な監査履歴・成果物・再開条件の正本としない。Task が完了（`completed`）した時点で揮発性 Handoff は消去し、恒久的に再利用すべき知見のみを `Project.knowledges` へ昇格させる。
   - [必須] Handoff は必要に応じて再生成・破棄でき、Handoff が消失しても Task の状態、Ticket の履歴、Job の達成結果、Ticket の中止理由、Artifact、正本 `resume`、Run 履歴（`wait` 含む）、管理履歴は失われず、正本のみから再開判断と Handoff 再生成を行える。
   - [必須] Task 内の無関係な Ticket の並列実行を Handoff によって遮ったり直列化したりしない。
-  - [禁止] 閉じた旧 `Run.id` や権限のない Session から Handoff を上書きする。
+  - [禁止] 閉じた旧 `Run.id` や権限のない Worker から Handoff を上書きする。
   - [必須] Ticket 終了時に正式な成果・結果・状態を永続化し、Handoff を長期記憶として扱わない。
 
 ### 9.2. Project の長期知識
@@ -393,13 +373,13 @@
 - [禁止] 4. `Request` を独立した業務オブジェクトにする。
 - [禁止] 5. Job に複雑なワークフロー構造を追加する。
 - [禁止] 6. Job に個別担当を設定する。
-- [禁止] 7. Ticket に複数担当を設定する、または途中で Ticket の担当（`worker_id`・`session_id`）を変更する。
-- [禁止] 8. 第4節のレビュー差し戻し受領による一括末尾追加以外で、確定済み Ticket の Job 列を変更する。
+- [禁止] 7. Ticket に複数担当を設定する、または途中で Ticket の担当（`worker_id`）を変更する。
+- [禁止] 8. 確定済み Ticket の Job 列を変更する。
 - [禁止] 9. 終了済み Ticket を再開する。
 - [禁止] 10. 循環する完了依存を許す。
 - [禁止] 11. Handoff の閲覧権限を実行権と同一視する。
-- [禁止] 12. Worker が同じという理由で別 Session に無断実行させる。
-- [禁止] 13. 稼働中の Session から作業を強制引き継ぎする。
+- [禁止] 12. 担当外 Worker に無断実行させる。
+- [禁止] 13. 実行の稼働中に同じ作業を重複実行する。
 - [禁止] 14. 前の実行の停止（または残存副作用がない安全条件）を確認せずに作業を引き継ぐ。
 - [禁止] 15. Handoff を正式履歴の正本にする、または Task 完了後も恒久 Handoff として残す。
 - [禁止] 16. Handoff によって無関係な Ticket を直列化する。
@@ -410,22 +390,22 @@
 - [任意] **保存形式**：意味と参照を保てれば、保存先・データ構造・UI 等を選べる。
   - [禁止] 特定の保存期間や自動削除を規格として強制する。
 - [必須] **管理記録**：作成・状態変更・開始・結果・中止・異常停止・再試行・再開不可時の旧 Ticket 中止と新規 Ticket 起票・依存変更・範囲変更・期限変更・知識の採用・管理/評価/証拠取り込み操作を追跡する。
-  - [必須] 変更前後・主体（`worker_id`・`session_id`、または管理主体）・時刻・理由と関連する実行（`run`）を識別する。
+  - [必須] 変更前後・主体（`worker_id`、または管理主体）・時刻・理由と関連する実行（`run`）を識別する。
   - [任意] 時刻等は更新手段が補完する。
   - [禁止] 補完できない事実を捏造する。
 - [必須] **整合性**：現在状態・現行 Run・管理情報・履歴を原子的に確定する。
   - [禁止] 同じ操作の再送で状態変更や副作用を二重確定する。
-  - [禁止] 閉じた旧 `Run.id` や対象外 Session から業務状態を更新する。
+  - [禁止] 閉じた旧 `Run.id` や対象外 Worker から業務状態を更新する。
   - [任意] 無効な結果を状態へ反映せず監査記録に残す。
 - [必須] **確認結果**：成果と検証を一度記録し、親では参照する。
   - [禁止] 記録で分かる結果や管理情報を各階層へ転記させる。
 - [必須] **準拠**：本書のすべての [必須] と [禁止] を満たす。
   - [必須] 部分適用では未対応範囲を示す。
   - [禁止] JSON や Skill だけで永続化・原子性・排他・外部副作用防止を保証したと称する。
-- [必須] **適合確認**：7種の自動採番 ID 形式・配列と単一オブジェクトの原則に基づく `project.tasks[]`（`project` は単一オブジェクト）とルート `tickets[].jobs[].runs[]`（`Ticket.task_id` 必須）の分離スキーマと省略規則およびファイル分割対応（`Task` 内の `tickets` 保持・逆参照 `Task.project`・`Handoff.task_id` および `Ticket.jobs` の ID 配列分離の廃止）・単一 Owner 原則・Ticket の `worker_id` および `session_id` 固定・Job の `status`/`result` 分離・依存循環拒否（保留/一時障害で保持中の未解決待機辺含む）・同一 Ticket/Session 内の新 Run 再試行・再開不可時の旧 Ticket 中止と `refs` 付き新規 Ticket 起票・揮発性 Handoff の Task 完了時消去と長期知識への昇格・保留解除時の再評価・Worker 非依存性を合わせて検証する。
+- [必須] **適合確認**：6種の ID、4キーのルート形式、担当 Worker、Job の順序と status/result 分離、依存循環拒否、Run の再試行、切断後の同じ Ticket・Job の継続、Handoff と長期知識の分離、保留解除時の再評価を確認する。
   - [必須] 全 Job 終端時の Ticket 完了と、Ticket 自身の中止優先を確認する。
   - [必須] 中止 Job を含む Ticket の処理終了や Ticket 完了数と、Task の目標達成を区別する。
-  - [必須] 同一 Worker の別 Session 無断実行、閉じた旧 Run 結果からの更新、前の実行が稼働中・停止未確認時の引き継ぎを拒否する。
+  - [必須] 担当外 Worker、閉じた旧 Run による更新と、停止未確認での重複実行を拒否する。
   - [必須] Handoff 消失および再起動後も Task・Ticket・Job・中止理由・Artifact・正本 `resume`・Run の正式履歴から再開判断できることを確認する。
   - [必須] 独立した Ticket の並列実行と、次 Ticket 未作成での終了 Ticket アーカイブ・折りたたみが妨げられないことを確認する。
   - [必須] 短期の揮発性 Handoff と、採用中（`active`）および過去（`supersed`）の長期知識を区別して参照できる。

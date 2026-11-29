@@ -424,14 +424,7 @@ fn is_mutation(method: &str) -> bool {
     }
     if matches!(
         method,
-        "status.set"
-            | "run.start"
-            | "run.finish"
-            | "run.wait"
-            | "job.accept_evidence"
-            | "ticket.review_request"
-            | "ticket.review_result"
-            | "ticket.review_handoff"
+        "status.set" | "run.start" | "run.finish" | "run.wait" | "job.accept_evidence"
     ) {
         return true;
     }
@@ -440,7 +433,7 @@ fn is_mutation(method: &str) -> bool {
     };
     matches!(
         kind,
-        "project" | "task" | "ticket" | "job" | "knowledge" | "worker" | "session"
+        "project" | "task" | "ticket" | "job" | "knowledge" | "worker"
     ) && matches!(action, "create" | "update" | "delete")
 }
 fn read(
@@ -558,7 +551,7 @@ fn read(
         .ok_or_else(|| invalid("Unknown method"))?;
     if !matches!(
         kind,
-        "project" | "task" | "ticket" | "job" | "run" | "knowledge" | "worker" | "session"
+        "project" | "task" | "ticket" | "job" | "run" | "knowledge" | "worker"
     ) {
         return Err(crate::Error {
             code: -32601,
@@ -661,7 +654,6 @@ pub fn discover() -> Value {
         "run",
         "knowledge",
         "worker",
-        "session",
     ] {
         for action in ["get", "list"] {
             let mut method = json!({"name":format!("{kind}.{action}"),"mutates":false,
@@ -686,9 +678,6 @@ pub fn discover() -> Value {
     }
     methods.extend([
         json!({"name":"job.accept_evidence","mutates":true,"required":["actor","reason","id","revision","evidence_run","run_revision","evidence","status"]}),
-        json!({"name":"ticket.review_request","mutates":true,"required":["actor","reason","operation","id","revision"]}),
-        json!({"name":"ticket.review_result","mutates":true,"required":["actor","reason","operation","id","revision","outcome","evidence"],"optional":["jobs","within_scope"]}),
-        json!({"name":"ticket.review_handoff","mutates":true,"required":["actor","reason","operation","id","revision","task_revision","review"]}),
         json!({"name":"document.export","mutates":false,"required":[],"optional":["project","tickets"]}),
         json!({"name":"document.import","mutates":true,"required":["actor","reason","documents"]}),
         json!({"name":"run.wait","mutates":true,"required":["actor","reason","id","revision","wait"]}),
@@ -710,32 +699,31 @@ pub fn discover() -> Value {
             "project":{"required":["name"]},
             "task":{"required":["title","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status","knowledges"]},
             "worker":{"required":["name"]},
-            "session":{"required":["worker_id"],"optional":["started","ended"]},
-            "ticket":{"required":["task_id","session_id","objective"],"optional":["worker_id","jobs","exclusions","depends","refs","knowledges","rereview_of","artifacts","resume","status"],
+            "ticket":{"required":["task_id","worker_id","objective"],"optional":["jobs","exclusions","depends","refs","knowledges","artifacts","resume","status"],
                 "jobs":"Array of complete Job objects; IDs and order are fixed atomically"},
             "job":{"required":["objective","criteria"],"optional":["instructions","status"]},
             "knowledge":{"required":["content"],"parent":"Project ID in params.parent","optional":["supersedes"]}
         },
         "field_types":{
             "criteria":"Non-empty array of non-empty strings",
-            "actor":"Management actor identifiers, or [worker_id, session_id] for Run execution",
+            "actor":"Management actor identifiers, or [worker_id] for Run execution",
             "depends":"Array of Ticket IDs",
             "knowledges":"Knowledge IDs stored in the same Project; Ticket references alone supply work context",
             "handoffs":"Volatile Task Handoff array; legacy handoff object remains readable",
             "deadline":"Timezone-qualified RFC 3339 datetime",
-            "id":"wkr-<9 alphanumerics>, ssn-<Worker ID>-<positive increment>, or <pj|tsk|tkt|job|run>-<6 or 8 alphanumerics>-<positive increment>; generated when omitted. Legacy Worker and Session IDs remain valid.",
+            "id":"wkr-<9 alphanumerics>, or <pj|tsk|tkt|job|run>-<6 or 8 alphanumerics>-<positive increment>; generated when omitted. Legacy Worker IDs remain valid.",
             "revision":"Integer returned by the latest read"
         },
         "editable_fields":{
             "project":["name"],"task":["title","criteria","deadline","resume","handoffs","handoff","knowledges"],
             "ticket":["depends","refs","artifacts","resume","knowledges"],
-            "job":["result","artifacts","resume"],"knowledge":["content","status"],"worker":["name"],"session":["ended"]
+            "job":["result","artifacts","resume"],"knowledge":["content","status"],"worker":["name"]
         },
         "display_metadata":{"storage":"Outside TTJ record; returned as wrapper.display",
             "fields":{"summary":"Short string for cards","icon":"User-defined icon key"},
             "write":"Optional display object on create/update; inline Job definitions may include display"},
         "mutation_options":{
-        "mode":"execution (requires current Run), management (requires a configured principal), or session (assigned Ticket/Job changes with or without a Run)",
+        "mode":"execution (assigned Worker; Run is optional), or management (requires a configured principal)",
         "operation":"Caller-generated unique id for safe retries; generated when omitted",
         "revision":"Revision returned by the latest read; required for updates/deletes",
         "criteria_met":"Required true, with result evidence, for Task/Job completion",

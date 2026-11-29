@@ -8,7 +8,6 @@ const TICKET: &str = "tkt-ABC123-1";
 const JOB: &str = "job-ABC123-1";
 const RUN: &str = "run-ABC123-1";
 const WORKER: &str = "wkr-ABC123-1";
-const SESSION: &str = "ssn-ABC123-1";
 
 #[test]
 fn bundled_json_examples_match_the_document_schema() {
@@ -17,7 +16,46 @@ fn bundled_json_examples_match_the_document_schema() {
             "json-format",
             include_str!("../docs/ttj-1.2.0/json-format.md"),
         ),
-        ("use-cases", include_str!("../docs/ttj-1.2.0/use-cases.md")),
+        (
+            "usecases/basic",
+            include_str!("../docs/ttj-1.2.0/usecases/basic.md"),
+        ),
+        (
+            "usecases/parallel",
+            include_str!("../docs/ttj-1.2.0/usecases/parallel.md"),
+        ),
+        (
+            "usecases/dependencies",
+            include_str!("../docs/ttj-1.2.0/usecases/dependencies.md"),
+        ),
+        (
+            "usecases/waiting",
+            include_str!("../docs/ttj-1.2.0/usecases/waiting.md"),
+        ),
+        (
+            "usecases/retry",
+            include_str!("../docs/ttj-1.2.0/usecases/retry.md"),
+        ),
+        (
+            "usecases/continuation",
+            include_str!("../docs/ttj-1.2.0/usecases/continuation.md"),
+        ),
+        (
+            "usecases/handoff",
+            include_str!("../docs/ttj-1.2.0/usecases/handoff.md"),
+        ),
+        (
+            "usecases/cancellation",
+            include_str!("../docs/ttj-1.2.0/usecases/cancellation.md"),
+        ),
+        (
+            "usecases/review",
+            include_str!("../docs/ttj-1.2.0/usecases/review.md"),
+        ),
+        (
+            "usecases/cleanup",
+            include_str!("../docs/ttj-1.2.0/usecases/cleanup.md"),
+        ),
     ] {
         let source = source.replace("\r\n", "\n");
         for (index, block) in source.split("```json\n").skip(1).enumerate() {
@@ -31,7 +69,7 @@ fn bundled_json_examples_match_the_document_schema() {
 
 async fn change(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
     p["actor"] = if method.starts_with("run.") || p.get("run").is_some() {
-        json!([WORKER, SESSION])
+        json!([WORKER])
     } else {
         json!(["owner"])
     };
@@ -53,10 +91,6 @@ async fn seed(db: &Store) {
             json!({"record":{"id":WORKER,"name":"Alpha"}}),
         ),
         (
-            "session.create",
-            json!({"record":{"id":SESSION,"worker_id":WORKER}}),
-        ),
-        (
             "project.create",
             json!({"record":{"id":PROJECT,"name":"Example"}}),
         ),
@@ -70,7 +104,7 @@ async fn seed(db: &Store) {
     }
 }
 fn ticket(id: &str, job: &str) -> Value {
-    json!({"record":{"id":id,"task_id":TASK,"worker_id":WORKER,"session_id":SESSION,"objective":"Deliver ticket","exclusions":["Publishing"],"jobs":[{"id":job,"objective":"Prepare","criteria":["Checked"],"instructions":"Verify output"}]}})
+    json!({"record":{"id":id,"task_id":TASK,"worker_id":WORKER,"objective":"Deliver ticket","exclusions":["Publishing"],"jobs":[{"id":job,"objective":"Prepare","criteria":["Checked"],"instructions":"Verify output"}]}})
 }
 async fn start(db: &Store, job: &str, run: &str) -> ttjcore::Result<Value> {
     let row = get(db, "job", job).await;
@@ -369,32 +403,23 @@ async fn cancellation_closes_runs_preserves_reason_and_new_ticket_references_old
         "ticket",
         TICKET,
         "canceled",
-        json!({"cancel_reason":"Session cannot resume"}),
+        json!({"cancel_reason":"Work scope canceled"}),
     )
     .await
     .unwrap();
     let old = get(&db, "ticket", TICKET).await;
-    assert_eq!(old["record"]["cancel_reason"], "Session cannot resume");
+    assert_eq!(old["record"]["cancel_reason"], "Work scope canceled");
     assert_eq!(old["record"]["worker_id"], WORKER);
-    assert_eq!(old["record"]["session_id"], SESSION);
     assert_eq!(old["record"]["jobs"][0]["runs"][0]["result"], "canceled");
     assert_eq!(old["record"]["jobs"][0]["runs"][0]["id"], RUN);
     assert_eq!(get(&db, "run", RUN).await["active"], false);
     assert!(get(&db, "run", RUN).await["record"].get("ended").is_none());
-    change(
-        &db,
-        "session.create",
-        json!({"record":{"id":"ssn-ABC123-2","worker_id":WORKER}}),
-    )
-    .await
-    .unwrap();
+
     let mut next = ticket("tkt-ABC123-2", "job-ABC123-2");
-    next["record"]["session_id"] = json!("ssn-ABC123-2");
     next["record"]["refs"] = json!([{"ticket_id":TICKET,"kind":"rerun_of","note":"Prior execution stopped and environment verified"}]);
     change(&db, "ticket.create", next).await.unwrap();
-    assert!(start(&db, "job-ABC123-2", "run-ABC123-2").await.is_err());
     let job = get(&db, "job", "job-ABC123-2").await;
-    db.call("run.start",json!({"actor":[WORKER,"ssn-ABC123-2"],"reason":"Verified prior stop","job":job["record"]["id"],"revision":job["revision"]})).await.unwrap();
+    db.call("run.start",json!({"actor":[WORKER],"reason":"Verified prior stop","job":job["record"]["id"],"revision":job["revision"]})).await.unwrap();
     state(&db, "task", TASK, "canceled", json!({}))
         .await
         .unwrap();
@@ -437,36 +462,14 @@ async fn import_is_atomic_and_forbidden_fields_do_not_enter_storage() {
         p["record"][key] = json!([]);
         assert!(change(&db, "ticket.create", p).await.is_err());
     }
-    let empty = change(&db,"ticket.create",json!({"record":{"task_id":TASK,"worker_id":WORKER,"session_id":SESSION,"objective":"No jobs yet","jobs":[],"status":"todo"}})).await.unwrap();
+    let empty = change(&db,"ticket.create",json!({"record":{"task_id":TASK,"worker_id":WORKER,"objective":"No jobs yet","jobs":[],"status":"todo"}})).await.unwrap();
     assert!(empty["record"].get("jobs").is_none());
     assert_eq!(empty["record"]["status"], "todo");
-    let huge = "wkr-ZZZ999-999999999999999999999999999999";
-    change(
-        &db,
-        "worker.create",
-        json!({"record":{"id":huge,"name":"Large counter"}}),
-    )
-    .await
-    .unwrap();
-    change(
-        &db,
-        "session.create",
-        json!({"record":{"worker_id":huge,"id":format!("ssn-{huge}-999999999999999999999999999999")}}),
-    )
-    .await
-    .unwrap();
-    let next = change(&db, "session.create", json!({"record":{"worker_id":huge}}))
-        .await
-        .unwrap();
-    assert_eq!(
-        next["record"]["id"],
-        format!("ssn-{huge}-1000000000000000000000000000000")
-    );
     let value = db
         .call("document.export", json!({"project":PROJECT}))
         .await
         .unwrap();
-    assert_eq!(value.as_object().unwrap().len(), 5);
+    assert_eq!(value.as_object().unwrap().len(), 4);
     for key in ["projects", "tasks", "jobs", "runs"] {
         assert!(value.get(key).is_none());
     }
@@ -484,64 +487,10 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
     let next_worker = change(&db, "worker.create", json!({"record":{"name":"Second"}}))
         .await
         .unwrap();
-    let session = change(
-        &db,
-        "session.create",
-        json!({"record":{"worker_id":worker["record"]["id"]}}),
-    )
-    .await
-    .unwrap();
-    let next_session = change(
-        &db,
-        "session.create",
-        json!({"record":{"worker_id":worker["record"]["id"]}}),
-    )
-    .await
-    .unwrap();
     let worker_id = worker["record"]["id"].as_str().unwrap();
-    let next_worker_id = next_worker["record"]["id"].as_str().unwrap();
-    assert_ne!(worker_id, next_worker_id);
+    assert_ne!(worker["record"]["id"], next_worker["record"]["id"]);
     assert_eq!(worker_id.matches('-').count(), 1);
     assert!(ttjcore::document::is_id_of("worker", worker_id));
-    assert_eq!(session["record"]["id"], format!("ssn-{worker_id}-1"));
-    assert_eq!(next_session["record"]["id"], format!("ssn-{worker_id}-2"));
-    let other_session = change(
-        &db,
-        "session.create",
-        json!({"record":{"worker_id":next_worker_id}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        other_session["record"]["id"],
-        format!("ssn-{next_worker_id}-1")
-    );
-    assert!(
-        change(
-            &db,
-            "session.create",
-            json!({"record":{
-                "worker_id":next_worker_id,"id":format!("ssn-{worker_id}-10")
-            }})
-        )
-        .await
-        .is_err()
-    );
-    change(
-        &db,
-        "worker.create",
-        json!({"record":{"id":"wkr-abcdef-10","name":"Legacy"}}),
-    )
-    .await
-    .unwrap();
-    let legacy = change(
-        &db,
-        "session.create",
-        json!({"record":{"worker_id":"wkr-abcdef-10"}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(legacy["record"]["id"], "ssn-wkr-abcdef-10-1");
     let project = change(&db, "project.create", json!({"record":{"name":"First"}}))
         .await
         .unwrap();
@@ -559,17 +508,16 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
     let jobs: Vec<_> = (0..12)
         .map(|n| json!({"objective":format!("Job {n}"),"criteria":["Checked"]}))
         .collect();
-    let record = json!({"task_id":task["record"]["id"],"session_id":session["record"]["id"],"objective":"Work","jobs":jobs});
+    let record = json!({"worker_id":worker_id,"task_id":task["record"]["id"],"objective":"Work","jobs":jobs});
     let first = change(&db, "ticket.create", json!({"record":record}))
         .await
         .unwrap();
     assert_eq!(first["record"]["worker_id"], worker_id);
     assert!(change(&db,"ticket.create",json!({"record":{
-        "task_id":task["record"]["id"],"worker_id":next_worker_id,"session_id":session["record"]["id"],"objective":"Wrong worker"
+        "task_id":task["record"]["id"],"worker_id":"wkr-Missing00","objective":"Missing worker"
     }})).await.is_err());
-    let second = change(&db,"ticket.create",json!({"record":{"task_id":next_task["record"]["id"],"worker_id":worker["record"]["id"],"session_id":session["record"]["id"],"objective":"Next","jobs":[{"objective":"New job","criteria":["Checked"]}]}})).await.unwrap();
+    let second = change(&db,"ticket.create",json!({"record":{"task_id":next_task["record"]["id"],"worker_id":worker["record"]["id"],"objective":"Next","jobs":[{"objective":"New job","criteria":["Checked"]}]}})).await.unwrap();
     for (first, next) in [
-        (&session, &next_session),
         (&project, &next_project),
         (&task, &next_task),
         (&first, &second),
@@ -598,7 +546,7 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
         );
     }
     let job_id = first["record"]["jobs"][0]["id"].as_str().unwrap();
-    let actor = json!([worker["record"]["id"], session["record"]["id"]]);
+    let actor = json!([worker["record"]["id"]]);
     let job = get(&db, "job", job_id).await;
     let run = db
         .call(

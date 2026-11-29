@@ -7,7 +7,7 @@
 
 ## 概要
 
-[TTJ 1.2.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・Worker・SessionとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.0です。
+[TTJ 1.2.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・WorkerとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.0です。
 
 SQLiteを標準とし、SeaORMを介して任意のPostgreSQLへ切り替えられます。変更・履歴・再送結果を同じtransactionで保存します。CoreはTCPポートを開かず、Windowsではnamed pipe、Linux・macOSではUnix domain socketを使用します。
 
@@ -78,8 +78,9 @@ TTJCore/                        # Rust製CLI・Core
 │   └── store.rs                # ORM・transaction・変更通知
 ├── tests/                      # 自動テスト
 │   ├── contract.rs             # SQLite・PostgreSQLの動作契約
-│   ├── document.rs             # 1.2.0の入出力・連番・Session・待機循環
+│   ├── document.rs             # 1.2.0の入出力・連番・待機循環
 │   ├── ipc.rs                  # IPC経由の呼び出し
+│   ├── lifecycle.rs            # Worker認可・作業継続・文脈分離
 │   ├── purge.rs                # Task物理削除・要約履歴・容量回収
 │   └── startup.rs              # Coreの自動起動・停止
 ├── .gitignore                  # Gitの除外設定
@@ -150,7 +151,7 @@ DB設定はensure・init・serveが使います。call・rpcと各UIは同じpro
 
 CLI・JSON-RPC・eventの仕様は[protocol](skills/ttjcore/references/protocol.md)、LLM向けの入口は[skills/ttjcore/SKILL.md](skills/ttjcore/SKILL.md)です。
 
-[TTJ 1.2.0 規格本文](docs/ttj-1.2.0/specification.md)・[JSON 参照形式](docs/ttj-1.2.0/json-format.md)・[利用例](docs/ttj-1.2.0/use-cases.md)の全文は docs に配置しています。スキル内には [短い入口と用途別の参照文書](skills/ttjcore/references/ttj-1.2.0/SKILL.md)、ライセンスを同梱します。`skills/ttjcore` を参照資料ごとコピーすれば、通常の作業規則と Core の操作を必要な話題だけオフラインで確認できます。
+[TTJ 1.2.0 規格本文](docs/ttj-1.2.0/specification.md)・[JSON 参照形式](docs/ttj-1.2.0/json-format.md)・[利用例](docs/ttj-1.2.0/usecases/README.md)の全文は docs に配置しています。スキル内には [短い入口と用途別の参照文書](skills/ttjcore/references/ttj-1.2.0/SKILL.md)、ライセンスを同梱します。`skills/ttjcore` を参照資料ごとコピーすれば、通常の作業規則と Core の操作を必要な話題だけオフラインで確認できます。
 
 ## テスト
 

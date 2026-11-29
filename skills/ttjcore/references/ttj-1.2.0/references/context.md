@@ -10,4 +10,4 @@
 - 再開条件・結果・成果物・中止理由の正本は `resume`・`depends`・`Run.wait`・`result`・`artifacts`・`cancel_reason`・管理履歴に保存する。Handoff だけに残さない。
 - Handoff の閲覧権限を実行権限と同一視せず、無関係な Ticket の並列実行を Handoff によって遮らない。Task 完了時は Handoff を消去し、再利用する知見だけを Knowledge へ選別して保存する。
 
-別 Session への移行は [復旧と引き継ぎ](recovery.md)、再レビューの受け渡しは [レビュー](review.md)、Knowledge の変更は [Knowledge](knowledge.md) を読む。
+担当外 Worker への移行は [復旧と引き継ぎ](recovery.md)、Knowledge の変更は [Knowledge](knowledge.md) を読む。

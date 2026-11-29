@@ -1,7 +1,7 @@
 //! TTJ 1.2.0 JSON document model.
 //!
 //! A TTJ document always uses the same root schema: `protocol`, `workers[]`,
-//! `sessions[]`, the single `project` object (with `knowledges[]` and `tasks[]`)
+//! the single `project` object (with `knowledges[]` and `tasks[]`)
 //! and the root `tickets[]` (with `jobs[].runs[]`). Empty arrays and an absent
 //! `project` are omitted on output and read back as empty, so one schema covers
 //! both a single combined file and Task/Ticket split files.
@@ -12,14 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 /// Record kinds with generated TTJ IDs.
-pub const ID_KINDS: [(&str, &str); 7] = [
+pub const ID_KINDS: [(&str, &str); 6] = [
     ("project", "pj"),
     ("task", "tsk"),
     ("ticket", "tkt"),
     ("job", "job"),
     ("run", "run"),
     ("worker", "wkr"),
-    ("session", "ssn"),
 ];
 pub const STATUSES: [&str; 7] = [
     "todo",
@@ -38,9 +37,6 @@ pub fn is_id(id: &str) -> bool {
     ID_KINDS.iter().any(|(kind, _)| is_id_of(kind, id))
 }
 pub fn is_id_of(kind: &str, id: &str) -> bool {
-    if kind == "session" && session_worker_id(id).is_some() {
-        return true;
-    }
     let Some(prefix) = prefix(kind) else {
         return false;
     };
@@ -64,11 +60,6 @@ fn positive_increment(number: &str) -> bool {
         && number.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Extracts the complete Worker ID from a Session ID in the new format.
-pub fn session_worker_id(id: &str) -> Option<&str> {
-    let (worker, number) = id.strip_prefix("ssn-")?.rsplit_once('-')?;
-    (is_id_of("worker", worker) && positive_increment(number)).then_some(worker)
-}
 /// Splits a TTJ ID into its series and increment for natural ordering.
 pub fn sequence(id: &str) -> Option<(&str, u64)> {
     let (head, number) = id.rsplit_once('-')?;
@@ -142,8 +133,6 @@ pub struct Document {
     pub protocol: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<Worker>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sessions: Vec<Session>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<Project>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -154,16 +143,6 @@ pub struct Document {
 pub struct Worker {
     pub id: String,
     pub name: String,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Session {
-    pub id: String,
-    pub worker_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -212,8 +191,6 @@ pub struct Handoff {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_job_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
@@ -223,8 +200,6 @@ pub struct Handoff {
     pub blockers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub review: Option<ReviewHandoff>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_ticket_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -238,7 +213,6 @@ pub struct Ticket {
     pub id: String,
     pub task_id: String,
     pub worker_id: String,
-    pub session_id: String,
     pub objective: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub knowledges: Vec<String>,
@@ -258,38 +232,6 @@ pub struct Ticket {
     pub resume: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<Job>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub review: Option<TicketReview>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rereview_of: Option<String>,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TicketReview {
-    pub job_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<ReviewOutcome>,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewOutcome {
-    Approved,
-    ChangesRequested,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewHandoff {
-    pub pr: String,
-    pub commit: String,
-    pub findings: Vec<ReviewFinding>,
-    pub next_check: String,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewFinding {
-    pub finding: String,
-    pub response: String,
-    pub verification: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -354,17 +296,6 @@ impl Worker {
         non_empty("Worker.name", &self.name)
     }
 }
-impl Session {
-    pub fn check(&self) -> Result<()> {
-        id_field("session", "Session.id", &self.id)?;
-        id_field("worker", "Session.worker_id", &self.worker_id)?;
-        if session_worker_id(&self.id).is_some_and(|worker| worker != self.worker_id) {
-            return Err(rule("Session ID must contain its Worker ID"));
-        }
-        optional_datetime("Session.started", &self.started)?;
-        optional_datetime("Session.ended", &self.ended)
-    }
-}
 impl Project {
     pub fn check(&self) -> Result<()> {
         id_field("project", "Project.id", &self.id)?;
@@ -398,17 +329,11 @@ impl Task {
         status(&self.status)?;
         optional_datetime("deadline", &self.deadline)?;
         optional_text("resume", &self.resume)?;
-        let mut review_sources = BTreeSet::new();
         for handoff in self.handoff.iter().chain(&self.handoffs) {
             if self.status == "completed" {
                 return Err(rule("A completed Task must not keep its volatile handoff"));
             }
             handoff.check()?;
-            if handoff.review.is_some() && !review_sources.insert(&handoff.current_ticket_id) {
-                return Err(rule(
-                    "A Task may have only one review Handoff per source Ticket",
-                ));
-            }
         }
         Ok(())
     }
@@ -428,7 +353,6 @@ impl Handoff {
                 &self.received_by_ticket_id,
             ),
             ("worker", "handoff.worker_id", &self.worker_id),
-            ("session", "handoff.session_id", &self.session_id),
             ("job", "handoff.current_job_id", &self.current_job_id),
         ] {
             if let Some(id) = value {
@@ -443,19 +367,6 @@ impl Handoff {
         {
             return Err(rule("Handoff recipient must match its target Ticket"));
         }
-        if let Some(review) = &self.review {
-            if self.current_ticket_id.is_none() || review.findings.is_empty() {
-                return Err(fail("Review Handoff requires a source Ticket and findings"));
-            }
-            non_empty("review.pr", &review.pr)?;
-            non_empty("review.commit", &review.commit)?;
-            non_empty("review.next_check", &review.next_check)?;
-            for finding in &review.findings {
-                non_empty("finding", &finding.finding)?;
-                non_empty("response", &finding.response)?;
-                non_empty("verification", &finding.verification)?;
-            }
-        }
         optional_datetime("handoff.updated", &self.updated)
     }
 }
@@ -464,7 +375,6 @@ impl Ticket {
         id_field("ticket", "Ticket.id", &self.id)?;
         id_field("task", "task_id", &self.task_id)?;
         id_field("worker", "worker_id", &self.worker_id)?;
-        id_field("session", "session_id", &self.session_id)?;
         non_empty("objective", &self.objective)?;
         texts("Ticket.knowledges", &self.knowledges, false)?;
         texts("exclusions", &self.exclusions, false)?;
@@ -487,12 +397,6 @@ impl Ticket {
         if self.status == "canceled" && self.cancel_reason.is_none() {
             return Err(rule("A canceled Ticket requires cancel_reason"));
         }
-        if let Some(previous) = &self.rereview_of {
-            id_field("ticket", "rereview_of", previous)?;
-            if *previous == self.id {
-                return Err(rule("Re-review must reference a previous Ticket"));
-            }
-        }
         let mut open = 0;
         for job in &self.jobs {
             if matches!(self.status.as_str(), "completed" | "canceled")
@@ -505,39 +409,6 @@ impl Ticket {
         }
         if open > 1 {
             return Err(rule("A Ticket may have at most one open Run"));
-        }
-        if let Some(review) = &self.review {
-            let (index, job) = self
-                .jobs
-                .iter()
-                .enumerate()
-                .find(|(_, job)| job.id == review.job_id)
-                .ok_or_else(|| rule("Review must identify a Job in its Ticket"))?;
-            use ReviewOutcome::{Approved, ChangesRequested};
-            let jobs_follow = index + 1 < self.jobs.len();
-            let valid = match review.outcome {
-                Some(Approved) => {
-                    !jobs_follow && self.status == "completed" && job.status == "completed"
-                }
-                Some(ChangesRequested) => {
-                    job.status == "completed"
-                        && (jobs_follow || matches!(self.status.as_str(), "completed" | "canceled"))
-                }
-                None => {
-                    !jobs_follow
-                        && open == 0
-                        && ((matches!(self.status.as_str(), "waiting" | "paused" | "blocked")
-                            && job.status == "waiting")
-                            || (self.status == "canceled" && job.status == "canceled"))
-                }
-            };
-            if !valid
-                || self.jobs[..index]
-                    .iter()
-                    .any(|job| !matches!(job.status.as_str(), "completed" | "canceled"))
-            {
-                return Err(rule("Invalid review state or Job order"));
-            }
         }
         Ok(())
     }
@@ -594,7 +465,6 @@ fn parse<T: for<'de> Deserialize<'de>>(what: &str, value: &Value) -> Result<T> {
 pub fn check_record(kind: &str, body: &Value) -> Result<()> {
     match kind {
         "worker" => parse::<Worker>("Worker", body)?.check(),
-        "session" => parse::<Session>("Session", body)?.check(),
         "project" => parse::<Project>("Project", body)?.check(),
         "knowledge" => parse::<Knowledge>("Knowledge", body)?.check(),
         "task" => parse::<Task>("Task", body)?.check(),
@@ -696,18 +566,6 @@ impl Document {
             unique(&worker.id)?;
             workers.insert(worker.id.as_str(), worker);
         }
-        let mut sessions = BTreeMap::new();
-        for session in &self.sessions {
-            session.check()?;
-            unique(&session.id)?;
-            if !self.workers.is_empty() && !workers.contains_key(session.worker_id.as_str()) {
-                return Err(rule(format!(
-                    "Session {} references an unknown Worker",
-                    session.id
-                )));
-            }
-            sessions.insert(session.id.as_str(), session);
-        }
         let mut tasks = BTreeSet::new();
         if let Some(project) = &self.project {
             project.check()?;
@@ -753,17 +611,6 @@ impl Document {
             }
             if !workers.is_empty() && !workers.contains_key(ticket.worker_id.as_str()) {
                 return Err(rule("Ticket references an unknown Worker"));
-            }
-            if !sessions.is_empty() && !sessions.contains_key(ticket.session_id.as_str()) {
-                return Err(rule("Ticket references an unknown Session"));
-            }
-            if let Some(session) = sessions.get(ticket.session_id.as_str())
-                && session.worker_id != ticket.worker_id
-            {
-                return Err(rule(format!(
-                    "Ticket {} session belongs to another Worker",
-                    ticket.id
-                )));
             }
         }
         let depends: BTreeMap<_, _> = self
@@ -824,18 +671,6 @@ impl Document {
                     None => merged.workers.push(worker),
                 }
             }
-            for session in document.sessions {
-                match merged.sessions.iter().find(|s| s.id == session.id) {
-                    Some(existing) if *existing != session => {
-                        return Err(fail(format!(
-                            "Session {} differs between files",
-                            session.id
-                        )));
-                    }
-                    Some(_) => {}
-                    None => merged.sessions.push(session),
-                }
-            }
             if let Some(project) = document.project {
                 match &merged.project {
                     Some(existing) if *existing != project => {
@@ -852,17 +687,12 @@ impl Document {
     /// Splits into a Task file (`project.json`) and one file per Ticket (`tickets/<id>.json`).
     pub fn split(&self) -> Vec<(String, Document)> {
         let mut files = vec![];
-        if self.project.is_some()
-            || !self.workers.is_empty()
-            || !self.sessions.is_empty()
-            || self.tickets.is_empty()
-        {
+        if self.project.is_some() || !self.workers.is_empty() || self.tickets.is_empty() {
             files.push((
                 "project.json".to_owned(),
                 Document {
                     protocol: self.protocol.clone(),
                     workers: self.workers.clone(),
-                    sessions: self.sessions.clone(),
                     project: self.project.clone(),
                     tickets: vec![],
                 },
@@ -896,7 +726,6 @@ mod tests {
             "job-1a2b3c4d-10",
             "run-5e6f7a8b-1",
             "wkr-7c8d9e0f-2",
-            "ssn-2b3c4d-1",
         ] {
             assert!(is_id(id), "{id}");
         }
@@ -917,32 +746,21 @@ mod tests {
         assert!(!is_id_of("job", "tkt-abcdef-1"));
         assert!(is_id_of("worker", "wkr-01234abcd"));
         assert!(is_id_of("worker", "wkr-abcdef-10"));
-        assert_eq!(
-            session_worker_id("ssn-wkr-01234abcd-10"),
-            Some("wkr-01234abcd")
-        );
-        assert_eq!(
-            session_worker_id("ssn-wkr-abcdef-10-1"),
-            Some("wkr-abcdef-10")
-        );
-        assert!(!is_id_of("session", "ssn-wkr-01234abcd-01"));
-        assert!(is_id_of("session", "ssn-abcdef-1"));
-        assert_eq!(sequence("job-1a2b3c4d-12"), Some(("job-1a2b3c4d", 12)));
+        assert!(!is_id_of("session", "ssn-wkr-01234abcd-1"));
     }
 
     fn combined() -> Value {
         json!({
             "protocol": PROTOCOL,
             "workers": [{"id": "wkr-7c8d9e0f-1", "name": "Alpha"}],
-            "sessions": [{"id": "ssn-2b3c4d5e-1", "worker_id": "wkr-7c8d9e0f-1",
-                "started": "2026-01-01T01:00:00Z"}],
+
             "project": {"id": "pj-a1b2c3d4-1", "name": "勉強会の運営", "tasks": [{
                 "id": "tsk-e5f6a7b8-1", "title": "勉強会の案内を用意する",
                 "criteria": ["日時・会場・申込方法が正しい案内文が確定している"],
                 "handoff": {"current_ticket_id": "tkt-c9d0e1f2-1", "notes": ["draft"]}}]},
             "tickets": [{
                 "id": "tkt-c9d0e1f2-1", "task_id": "tsk-e5f6a7b8-1",
-                "worker_id": "wkr-7c8d9e0f-1", "session_id": "ssn-2b3c4d5e-1",
+                "worker_id": "wkr-7c8d9e0f-1",
                 "objective": "案内文の初稿を作成し確認準備を整える",
                 "exclusions": ["参加者への案内メールの本送信は行わない"],
                 "refs": [{"ticket_id": "tkt-c9d0e1f2-9", "kind": "related"}],
@@ -968,9 +786,7 @@ mod tests {
         assert_eq!(Document::parse(&value).unwrap(), document);
         let keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
         for key in keys {
-            assert!(
-                ["protocol", "workers", "sessions", "project", "tickets"].contains(&key.as_str())
-            );
+            assert!(["protocol", "workers", "project", "tickets"].contains(&key.as_str()));
         }
     }
 

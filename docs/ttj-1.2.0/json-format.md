@@ -2,20 +2,19 @@
 
 - [定義] 以下は項目ごとの記入方法と例であり、ラベルはその行だけに適用する。
 - [必須] 作業規則は [規格本文](specification.md) に従う。
-- [必須] **配列と単一オブジェクトの原則、およびルートスキーマ構造（`project.tasks[]` とルート `tickets[].jobs[].runs[]` の分離スキーマ）**：0〜複数があり得る項目（`workers`, `sessions`, `knowledges`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列（空配列 `[]`・1件・複数件すべて許容、空配列時は記載省略可）とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。すべての TTJ JSON 文書は以下の単一ルートスキーマに統一する。ルート直下に `tasks`・`jobs`・`runs`・`handoff`・`knowledges` 等を直接配置する抜粋フラット形式や、ルートの `project` を配列 `projects` にする構造、`Task` の内側に `tickets` をネストする構造、または `Ticket.jobs` を ID 文字列配列にして `Job` 実体を外に出す二重管理は行わない。
-  - [必須] **Root オブジェクトのキー（以下の5つのみ。配列はいずれも空配列時は記載省略可、単一オブジェクト `project` も未記載時は省略可）**：
+- [必須] **配列と単一オブジェクトの原則、およびルートスキーマ構造（`project.tasks[]` とルート `tickets[].jobs[].runs[]` の分離スキーマ）**：0〜複数があり得る項目（`workers`, `knowledges`, `tasks`, `tickets`, `jobs`, `runs` 等）のみ配列（空配列 `[]`・1件・複数件すべて許容、空配列時は記載省略可）とし、1つだけに定まっている項目（ルートの `project`、`Run.wait`）は配列にせず単一オブジェクトとする。すべての TTJ JSON 文書は以下の単一ルートスキーマに統一する。ルート直下に `tasks`・`jobs`・`runs`・`handoff`・`knowledges` 等を直接配置する抜粋フラット形式や、ルートの `project` を配列 `projects` にする構造、`Task` の内側に `tickets` をネストする構造、または `Ticket.jobs` を ID 文字列配列にして `Job` 実体を外に出す二重管理は行わない。
+  - [必須] **Root オブジェクトのキー（以下の4つのみ。配列はいずれも空配列時は記載省略可、単一オブジェクト `project` も未記載時は省略可）**：
     - `protocol`: `"TTJ/1.2.0"`（必須）
     - `workers`: `array<Worker>`（0〜複数あり得るため配列、空配列時は省略可）
-    - `sessions`: `array<Session>`（0〜複数あり得るため配列、空配列時は省略可）
     - `project`: `Project`（1つに定まっているため単一オブジェクト。Ticket 分割ファイル等で記載しない場合は省略可。内部に `id`, `name`, `knowledges[]`, `tasks[]`（および `tasks[].handoffs`）を持ち、`Task` の中に `tickets` は持たない）
     - `tickets`: `array<Ticket>`（0〜複数あり得るため配列、空配列時は省略可。各 `Ticket` は親 Task を指す `task_id` を必須とし、内部に `jobs[].runs[]` を持つ）
   - [必須] **階層の責務と逆参照の整理**：Project / Task 階層は単一オブジェクト `project` 配下の `project.tasks[]`（および `project.knowledges[]`・`project.tasks[].handoffs`）で構成し、親要素の内側に置かれる `Task.project`・`Handoff.task_id` 等の逆参照や `Task` 内の `tickets`・`jobs` は持たない。Ticket 以下の作業階層はルート直下の `tickets[].jobs[].runs[]` に分離し、各 `Ticket` が必ず `task_id`（`tsk-*`）で親 Task を参照する（`Job` や `Run` は親の内側に置かれるため逆参照を持たない）。
 - [必須] **省略規則と単一スキーマでのファイル分割**：すべての配列フィールドは、空配列 `[]`・1要素 `[ {...} ]`・複数要素 `[ {...}, {...} ]` のいずれも許容し、空配列 `[]` の場合はそのフィールドの記載自体を省略できる（省略時は空配列 `[]` として扱う）。また、単一オブジェクトの `project` も Ticket 分割ファイル等で記載しない場合は省略できる。この規則により、**100% 同一のルート JSON スキーマ** のまま、チケット単位で別ファイルに分けて排他操作する運用と1ファイルにまとめる運用の双方を扱える。
-  - [定義] **Task 側のファイル（Project / Task 管理ファイル）**：`protocol` と単一オブジェクト `project`（必要に応じて `workers`, `sessions`）のみを記載し、`tickets` は空配列として省略するため、`tickets` や `jobs` の記載は一切不要となる。
-  - [定義] **Ticket 側のファイル（チケット単位の分割ファイル）**：`protocol` と `tickets`（内部に `jobs[].runs[]`）のみを記載し、`project`, `workers`, `sessions` は省略する。各 Ticket は `task_id` で親 Task に紐づく。
-  - [定義] **1ファイルにまとめる場合**：同じルートオブジェクト内に単一オブジェクト `project` と配列 `tickets`（および必要に応じて `workers`, `sessions`）を両方記載する。
+  - [定義] **Task 側のファイル（Project / Task 管理ファイル）**：`protocol` と単一オブジェクト `project`（必要に応じて `workers`）のみを記載し、`tickets` は空配列として省略するため、`tickets` や `jobs` の記載は一切不要となる。
+  - [定義] **Ticket 側のファイル（チケット単位の分割ファイル）**：`protocol` と `tickets`（内部に `jobs[].runs[]`）のみを記載し、`project`, `workers` は省略する。各 Ticket は `task_id` で親 Task に紐づく。
+  - [定義] **1ファイルにまとめる場合**：同じルートオブジェクト内に単一オブジェクト `project` と配列 `tickets`（および必要に応じて `workers`）を両方記載する。
 - [定義] `protocol` の値は規格名と版を1項目で識別し、同じ文書内の子レコードへの転記は不要。
-- [必須] Project・Task・Ticket・Job・Run の ID は `<接頭辞>-<英数字6桁または8桁>-<正の連番>` とする。新規 Worker は `wkr-<固有の英数字9桁>`、新規 Session は `ssn-<Worker ID>-<Worker 内の正の連番>` とする。連番は1始まりで先頭にゼロを付けない。例は `wkr-01234abcd` と `ssn-wkr-01234abcd-10`。既存の Worker・Session ID は保持する。
+- [必須] Project・Task・Ticket・Job・Run は各接頭辞と英数字6桁または8桁の系列、正の連番を使う。新規 Worker は `wkr-<固有の英数字9桁>` とする。Session は利用環境が管理し、TTJ JSON へ保存しない。
 - [例] ID・名称・時刻・成果物参照はすべて架空の値。
 - [定義] Task は必須の `title` で作業を識別し、成果の合否は `criteria` で判定する。Ticket・Job の `objective` は「何を達成したいか」を表す。
 - [定義] `criteria` は Task・Job の完了を確認する条件の一覧。各条件は確認対象と合格になる状態が分かり、同じ証拠から一意に判定できる形で書く。
@@ -43,28 +42,9 @@
 }
 ```
 
-## 2. Session（`sessions[]` の要素）
 
-- [必須] `id: string`：Session を一意に識別する自動採番 ID（`ssn-<Worker ID>-<Worker 内の連番>` 形式。例は `ssn-wkr-01234abcd-10`）。
-- [必須] `worker_id: string`：この Session が属する `Worker.id`（`wkr-*`）。新形式では Session ID に埋め込まれた Worker ID と一致させる。旧形式の Session はこの欄から所属を解決する。
-- [任意] `started: string`：開始時刻（タイムゾーン付き ISO 8601）。
-- [任意] `ended: string`：終了時刻（終了済みの場合）。
-- [定義] 同じ Worker が複数 Session を持て、各 Session を個別に識別する。
 
-```json
-{
-  "protocol": "TTJ/1.2.0",
-  "sessions": [
-    {
-      "id": "ssn-wkr-01234abcd-10",
-      "worker_id": "wkr-01234abcd",
-      "started": "2026-01-01T01:00:00Z"
-    }
-  ]
-}
-```
-
-## 3. Project（ルート単一オブジェクト `project`）
+## 2. Project（ルート単一オブジェクト `project`）
 
 - [必須] `id: string`：Project を一意に参照する自動採番 ID（`pj-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `name: string`：何の領域か分かる名前（ID は自動採番とし、人間が判別しやすい名称は `name` に記載する）。
@@ -82,7 +62,7 @@
 }
 ```
 
-## 4. Task（`project.tasks[]` の要素）
+## 3. Task（`project.tasks[]` の要素）
 
 - [必須] `id: string`：Task の自動採番 ID（`tsk-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `title: string`：Task を識別する空でない題名。成果の合否は `criteria` で判定する。
@@ -116,12 +96,11 @@
 }
 ```
 
-## 5. Ticket（ルート `tickets[]` の要素）とファイル分割サンプル
+## 4. Ticket（ルート `tickets[]` の要素）とファイル分割サンプル
 
 - [必須] `id: string`：Ticket の自動採番 ID（`tkt-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `task_id: string`：所属する親 Task の ID（`tsk-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `worker_id: string`：担当する単一の `Worker.id`（`wkr-*`）。確定後の変更は禁止。
-- [必須] `session_id: string`：担当する単一の `Session.id`（`ssn-*`）。確定後の変更は禁止。
 - [必須] `objective: string`：達成したい目標。
 - [任意] `knowledges: array<string>`：同じ Project に保管された Knowledge の ID 参照。作業文脈には、この配列が参照する `active` の版だけを渡す。
 - [任意] `exclusions: array<string>`：その Ticket でやらないこと・除外事項（空配列時は省略可）。LLM や担当者間の認識すり合わせ精度を上げるために記載する（`Job` には置かない）。
@@ -131,17 +110,15 @@
 - [任意] `artifacts: array<string>`：成果物・証拠の参照一覧（空配列時は省略可）。
 - [必須] `cancel_reason: string`（条件付き必須）：Ticket を `status: "canceled"` にする場合は中止理由の記録を必須とする（非 `canceled` 時は省略可）。
 - [任意] `resume: string`：永続正本（`depends`・`Run.wait`・管理履歴）から再開・障害解除条件が一意に分からない場合に1文で記載する（揮発性 `handoff` への記載を理由に省略しない）。
-- [任意] `jobs: array<Job>`：`Job` 実体を実行順に格納し、各 Job に `runs` を内包する。空配列時は省略可。レビュー差し戻しの受領時だけ、同じ範囲の修正 Job を 1 回一括で末尾に追加できる。
-- [任意] `review: object`：レビュー依頼を記録した Ticket が持つ。`job_id` は依頼・受領を担当する Job。結果の受領後に `outcome`（`approved` または `changes_requested`）を格納する。
-- [任意] `rereview_of: string`：再レビューの後続 Ticket に、同じ Task の修正元 Ticket ID を設定する。作成後は固定する。
-- [禁止] 旧 `assignee`、複数担当、確定後の `worker_id`・`session_id` 変更、Ticket 独自の `criteria`、旧 `Ticket.handoffs`、`Task` 内への `tickets` ネスト、および `Ticket.jobs` を ID 文字列配列にする実体分離。
+- [任意] `jobs: array<Job>`：`Job` 実体を実行順に格納し、各 Job に `runs` を内包する。空配列時は省略可。確定後は Job 列を固定する。
+- [禁止] 旧 `assignee`、複数担当、確定後の `worker_id` 変更、Ticket 独自の `criteria`、旧 `Ticket.handoffs`、`Task` 内への `tickets` ネスト、および `Ticket.jobs` を ID 文字列配列にする実体分離。
 - [必須] Ticket と既定の Job の定義は正式作成時に一括確定する。
 
-### 5.1. ファイル分割する場合のサンプル（Task ファイルと Ticket ファイルの分離）
+### 4.1. ファイル分割する場合のサンプル（Task ファイルと Ticket ファイルの分離）
 
-チケット単位で別ファイルに分けて複数 Worker / Session が排他操作できるようにする場合、省略規則により、**100% 同一のルート JSON スキーマ** のまま以下のように Task 側のファイルと Ticket 側のファイルに分割する。
+チケット単位で別ファイルに分けて複数 Worker が排他操作できるようにする場合、省略規則により、**100% 同一のルート JSON スキーマ** のまま以下のように Task 側のファイルと Ticket 側のファイルに分割する。
 
-- [例] **Task 側のファイル（`project.tasks[]` のみで `tickets` / `jobs` の記載なし）**：`protocol` と単一オブジェクト `project`（必要に応じて `workers`, `sessions`）のみを記載し、ルート `tickets` は空配列として省略する。
+- [例] **Task 側のファイル（`project.tasks[]` のみで `tickets` / `jobs` の記載なし）**：`protocol` と単一オブジェクト `project`（必要に応じて `workers`）のみを記載し、ルート `tickets` は空配列として省略する。
 
 ```json
 {
@@ -150,13 +127,6 @@
     {
       "id": "wkr-7c8d9e0f-1",
       "name": "Alpha"
-    }
-  ],
-  "sessions": [
-    {
-      "id": "ssn-2b3c4d5e-1",
-      "worker_id": "wkr-7c8d9e0f-1",
-      "started": "2026-01-01T01:00:00Z"
     }
   ],
   "project": {
@@ -177,7 +147,7 @@
 }
 ```
 
-- [例] **Ticket 側のファイル（`tickets[].jobs[].runs[]` のみで `task_id` 付き）**：`protocol` とルート `tickets` のみを記載し、`project`, `workers`, `sessions` は省略する。Ticket は `task_id`（`"tsk-e5f6a7b8-1"`）で親 Task に紐づく（未実行 Job の `runs` は空配列のため省略）。
+- [例] **Ticket 側のファイル（`tickets[].jobs[].runs[]` のみで `task_id` 付き）**：`protocol` とルート `tickets` のみを記載し、`project`, `workers` は省略する。Ticket は `task_id`（`"tsk-e5f6a7b8-1"`）で親 Task に紐づく（未実行 Job の `runs` は空配列のため省略）。
 
 ```json
 {
@@ -187,7 +157,6 @@
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-1",
       "objective": "案内文の初稿を作成し確認準備を整える",
       "exclusions": [
         "参加者への案内メールの本送信は行わない",
@@ -214,7 +183,7 @@
 }
 ```
 
-### 5.2. 1ファイルにまとめる場合のサンプル（`project` と `tickets` を両方記載）
+### 4.2. 1ファイルにまとめる場合のサンプル（`project` と `tickets` を両方記載）
 
 - [例] 1つのファイルにまとめる場合もまったく同じルートスキーマに従い、同じルートオブジェクト内に単一オブジェクト `project`（`project.tasks[]`）と配列 `tickets`（`tickets[].jobs[].runs[]`）を両方記載する。
 
@@ -239,7 +208,6 @@
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-1",
       "objective": "案内文の初稿を作成し確認準備を整える",
       "exclusions": [
         "参加者への案内メールの本送信は行わない",
@@ -266,7 +234,7 @@
 }
 ```
 
-## 6. Job と status / result 分離（`tickets[].jobs[]` の要素）
+## 5. Job と status / result 分離（`tickets[].jobs[]` の要素）
 
 - [必須] `id: string`：Job の自動採番 ID（`job-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `objective: string`：達成したい目標。
@@ -289,7 +257,6 @@
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-1",
       "objective": "案内文の初稿を作成する",
       "jobs": [
         {
@@ -298,46 +265,6 @@
           "instructions": "前回の開催要領と最新の会場情報を照合して下書きを作成する。",
           "criteria": [
             "日時・会場・申込方法が記載された案内文ドラフトが保存されている"
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
-
-- [例] 次は別 Worker（`wkr-7c8d9e0f-2`）が担当するレビュー Ticket 内のレビュー Job が、差し戻し判定で完了した例。`status`（完了）と `result`（差し戻し）を分離して表現する。
-
-```json
-{
-  "protocol": "TTJ/1.2.0",
-  "tickets": [
-    {
-      "id": "tkt-c9d0e1f2-2",
-      "task_id": "tsk-e5f6a7b8-1",
-      "worker_id": "wkr-7c8d9e0f-2",
-      "session_id": "ssn-9a8b7c6d-1",
-      "objective": "案内文の初稿をレビューする",
-      "status": "completed",
-      "jobs": [
-        {
-          "id": "job-1a2b3c4d-3",
-          "objective": "案内文の記載内容を確認しレビュー結果を返す",
-          "criteria": [
-            "元の開催情報との照合結果と判定が記録されている"
-          ],
-          "status": "completed",
-          "result": "changes_requested",
-          "artifacts": [
-            "review-notes/invitation-rev1.md"
-          ],
-          "runs": [
-            {
-              "id": "run-5e6f7a8b-3",
-              "started": "2026-01-01T02:00:00Z",
-              "ended": "2026-01-01T02:15:00Z",
-              "result": "succeeded"
-            }
           ]
         }
       ]
@@ -356,7 +283,6 @@
       "id": "tkt-c9d0e1f2-6",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-1",
       "objective": "案内ページの公開前検証を実施する",
       "status": "completed",
       "jobs": [
@@ -386,10 +312,10 @@
 }
 ```
 
-## 7. 終了判定・中止と新 Ticket による再実行
+## 6. 終了判定・中止と新 Ticket による再実行
 
 - [必須] Job は確認可能な証拠に基づき `criteria` をすべて満たしたら `completed`、中止を判断したら `canceled` にする。Job を単独で `canceled` にする場合は、実行中 Run があれば同時に終了（`result: "canceled"` 等を記録して閉鎖）し、停止要求を発行する。
-- [必須] 後続 Job を開始するには、先行 Job がすべて `completed` または `canceled` であることに加え、[規格本文](specification.md) 第6節・第8節の開始条件をすべて満たす必要がある：前提 Ticket が `completed`、対象 Ticket および現在 Job が `todo` または `doing`（`paused`・`blocked`・`waiting`・終端でないこと）、親 Task（`Ticket.task_id` が指す Task）が `paused`・終端でないこと（親 Task が別 Ticket 起因で `waiting`・`blocked` であっても独立した実行可能 Ticket・Job は開始できる）、対象 Ticket の `worker_id`・`session_id` の一致、および先行 Job に対する停止確認または安全条件の確認。
+- [必須] 後続 Job を開始するには、先行 Job がすべて `completed` または `canceled` であることに加え、[規格本文](specification.md) 第6節・第8節の開始条件をすべて満たす必要がある：前提 Ticket が `completed`、対象 Ticket および現在 Job が `todo` または `doing`（`paused`・`blocked`・`waiting`・終端でないこと）、親 Task（`Ticket.task_id` が指す Task）が `paused`・終端でないこと（親 Task が別 Ticket 起因で `waiting`・`blocked` であっても独立した実行可能 Ticket・Job は開始できる）、対象 Ticket の `worker_id` の一致、および先行 Job に対する停止確認または安全条件の確認。
 - [必須] Ticket は全 Job が `completed` または `canceled` になれば `completed` にする。
 - [必須] Ticket 自身がキャンセル済みなら `canceled` を維持し、中止理由（`cancel_reason`）を必須保持する。
 - [定義] 次 Ticket が未作成でも、終了済み Ticket はアーカイブ・折りたたみできる。
@@ -403,7 +329,6 @@
       "id": "tkt-c9d0e1f2-4",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-1",
       "objective": "ステージング環境へ案内ページを反映する",
       "status": "canceled",
       "cancel_reason": "ステージング反映スクリプトがタイムアウトし環境整合を確認できなかったため中止。復旧確認後に新Ticketで再実行する。",
@@ -451,61 +376,13 @@
 }
 ```
 
-## 8. 実行依存（depends）と情報共有参照（refs）
+## 7. 実行依存（depends）と情報共有参照（refs）
 
 - [任意] `depends: array<string>` に、先に `completed` になる必要がある前提 Ticket の ID（`tkt-*`）を指定する（空配列時は省略可）。
 - [必須] `depends` に循環依存・自己依存・重複参照を含めない（表示状態が `waiting`・`paused`・`blocked` 等のいずれであっても、非終端 Ticket・Job が保持する未解決 `Run.wait` と混在する循環も禁止。解消済み・解除済みの `Run.wait` は履歴として残しつつ依存グラフの辺からは除外する）。
 - [任意] `refs: array<Ref>` に、前 Ticket の成果物・結果・中止理由、派生元・修正対象・再実行元などを情報共有専用として記録する（空配列時は省略可）。
 - [必須] `refs` の各要素は参照先 `ticket_id: string`（`tkt-*`）等を持ち、任意で `kind: string`（例：`derived_from`・`fixes`・`rerun_of`・`related`）と `note: string` を付けられる。
 - [禁止] `refs` を実行依存や状態遷移のゲート条件として扱う。
-- [例] 次は差し戻し結果を参照して新 Session で修正する新 Ticket の例。`depends` は前提 Ticket の完了待ち、`refs` は情報共有参照として分離している。
-
-```json
-{
-  "protocol": "TTJ/1.2.0",
-  "tickets": [
-    {
-      "id": "tkt-c9d0e1f2-3",
-      "task_id": "tsk-e5f6a7b8-1",
-      "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-2",
-      "objective": "レビュー指摘を反映して案内文を修正する",
-      "status": "todo",
-      "depends": [
-        "tkt-c9d0e1f2-2"
-      ],
-      "refs": [
-        {
-          "ticket_id": "tkt-c9d0e1f2-1",
-          "kind": "fixes",
-          "note": "初稿ドラフト成果物を引き継ぐ"
-        },
-        {
-          "ticket_id": "tkt-c9d0e1f2-2",
-          "kind": "derived_from",
-          "note": "changes_requested の指摘メモを参照"
-        }
-      ],
-      "jobs": [
-        {
-          "id": "job-1a2b3c4d-7",
-          "objective": "指摘された会場アクセス表記を修正する",
-          "criteria": [
-            "最新の会場案内図と所要時間が案内文に反映されている"
-          ]
-        },
-        {
-          "id": "job-1a2b3c4d-8",
-          "objective": "修正後の案内文全体の整合性を確認する",
-          "criteria": [
-            "全指摘事項の解消が確認されている"
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
 
 - [任意] `resume: string` は、Task・Ticket・Job において、永続正本（`depends`・`Run.wait`・管理履歴）だけでは再開・障害解除条件が一意に分からない場合に1文で記載する（揮発性 `handoff` のみに再開条件を残すことは禁止）。
 
@@ -517,7 +394,6 @@
       "id": "tkt-c9d0e1f2-5",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-1",
       "objective": "会場使用許可を反映して案内文を確定する",
       "status": "waiting",
       "resume": "会場管理者から最終使用許可の回答を受け取る"
@@ -526,7 +402,7 @@
 }
 ```
 
-## 9. Run（`tickets[].jobs[].runs[]` の要素）
+## 8. Run（`tickets[].jobs[].runs[]` の要素）
 
 - [定義] `Run` は Job に属する実行試行を任意で記録する正本。Core は実行がコマンドかどうかを判別しない。各 `Job` オブジェクトの内部フィールド `runs`（未実行等の空配列時は `[]` または記載省略）として保持し、実行中であれば `result`（および `ended`）がまだ無く、終了確定時に `result`（および確認できれば `ended`）を記録する。
 - [禁止] `Run` を `Job` の外に配置する、または `Run` 内に外出し用の冗長な逆参照を持たせる。
@@ -545,7 +421,6 @@
       "id": "tkt-c9d0e1f2-4",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-1",
       "objective": "ステージング環境へ案内ページを反映する",
       "status": "waiting",
       "jobs": [
@@ -586,7 +461,6 @@
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-7c8d9e0f-1",
-      "session_id": "ssn-2b3c4d5e-1",
       "objective": "案内文の初稿を作成する",
       "status": "completed",
       "jobs": [
@@ -613,15 +487,13 @@
 }
 ```
 
-## 10. Handoff（`project.tasks[].handoffs` の要素）
+## 9. Handoff（`project.tasks[].handoffs` の要素）
 
 - [定義] `handoffs` は Task の複数の申し送りを保持する配列。Task 完了時に消去する。旧形式の `handoff` オブジェクトも1件として読み取れる。
-- [必須] 再レビューへの Handoff では `current_ticket_id` に修正元 Ticket を指定する。`review` に `pr`、修正後の `commit`、`findings`（各指摘の `finding`、`response`、`verification`）、`next_check` を記録する。
 - [任意] `current_ticket_id: string | null`：現在対象または直近の Ticket ID（`tkt-*`）。
-- [任意] `target_ticket_id: string`：作業継続、担当交代、再試行、再レビューなどの申し送りを受け取る、同じ Task の Ticket ID。
+- [任意] `target_ticket_id: string`：作業継続、担当交代、再試行、後続作業などの申し送りを受け取る、同じ Task の Ticket ID。
 - [任意] `received_by_ticket_id: string`：申し送りを受領した Ticket ID。宛先が指定されている場合は `target_ticket_id` と一致させる。
 - [任意] `worker_id: string | null`：対象 Ticket の `Worker.id`（`wkr-*`）。
-- [任意] `session_id: string | null`：対象 Ticket を担当する `Session.id`（`ssn-*`）。
 - [任意] `current_job_id: string | null`：現在 Job の ID（`job-*`）。
 - [任意] `context: string`：現在の作業文脈・申し送り・次の操作（再開に不可欠な条件は正本にも必ず残す）。
 - [任意] `stop_position: string`：停止位置の要約。
@@ -648,9 +520,8 @@
           {
             "current_ticket_id": "tkt-c9d0e1f2-3",
             "worker_id": "wkr-7c8d9e0f-1",
-            "session_id": "ssn-2b3c4d5e-2",
             "current_job_id": "job-1a2b3c4d-7",
-            "context": "レビュー指摘3件のうち日時表記と申込URLを修正済み。残り1件の会場アクセス表記を反映中。",
+            "context": "日時表記と申込URLを照合済み。会場アクセス表記から確認を続ける。",
             "stop_position": "会場アクセス節の照合前",
             "notes": [
               "最新ドラフトは drafts/invitation-v2.md に保存済み。"
@@ -665,7 +536,7 @@
 }
 ```
 
-## 11. 長期知識（`project.knowledges[]` の要素）
+## 10. 長期知識（`project.knowledges[]` の要素）
 
 - [任意] Project の `knowledges`（`project.knowledges[]`、空配列時は省略可）に再利用する知見を残す。
 - [必須] Knowledge 本体は `Project.knowledges[]` に保管する。Knowledge は適用先参照を持たず、Ticket の `knowledges[]` が同じ Project の Knowledge ID を参照する。
@@ -708,10 +579,10 @@
 }
 ```
 
-## 12. 管理記録（監査イベント履歴）
+## 11. 管理記録（監査イベント履歴）
 
 - [必須] 現在状態と別に、変更前後・主体・時刻・理由・関連実行を外部または運用の監査履歴で追跡する。
-- [定義] イベント ID（`id`）・一括操作名（`operation`）・対象 ID（`target`）・変更種別（`event`）・変更前後の値（`from` / `to`）・実行主体（`worker_id` / `session_id`）・時刻（`timestamp`）・理由（`reason`）・関連実行（`run`）を記録項目として扱う。
+- [定義] イベント ID（`id`）・一括操作名（`operation`）・対象 ID（`target`）・変更種別（`event`）・変更前後の値（`from` / `to`）・実行主体（`worker_id`）・時刻（`timestamp`）・理由（`reason`）・関連実行（`run`）を記録項目として扱う。
 - [任意] 管理情報は更新手段側で補完し、同等の監査履歴形式を使う。
 - [禁止] 補完できない事実を捏造する、または各階層へ手入力させる。
 
@@ -726,12 +597,6 @@ Knowledge 本体を複製せず、Ticket の `knowledges[]` に ID を記載す�
     {
       "id": "wkr-01234abcd",
       "name": "担当者"
-    }
-  ],
-  "sessions": [
-    {
-      "id": "ssn-wkr-01234abcd-1",
-      "worker_id": "wkr-01234abcd"
     }
   ],
   "project": {
@@ -758,7 +623,6 @@ Knowledge 本体を複製せず、Ticket の `knowledges[]` に ID を記載す�
       "id": "tkt-c9d0e1f2-1",
       "task_id": "tsk-e5f6a7b8-1",
       "worker_id": "wkr-01234abcd",
-      "session_id": "ssn-wkr-01234abcd-1",
       "objective": "案内文を作成する",
       "knowledges": [
         "notice-rule"
