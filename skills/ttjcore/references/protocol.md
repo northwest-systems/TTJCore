@@ -2,7 +2,7 @@
 
 TTJCore 0.2.0 の CLI・JSON-RPC の仕様です。現在の `protocol` は `TTJ/1.2.0` です。`TTJ/1.1.0` のリクエストも受け付け、応答と購読通知には受け付けた版を使います。UI や LLM などのクライアントは、この文書と `ttjcore methods` でインターフェースを確認できます。
 
-TTJ自体の作業規則は同梱の[TTJ 1.2.0規格本文](ttj-1.2.0/references/specification.md)、項目と例は[JSON参照形式](ttj-1.2.0/references/json-format.md)を参照します。いずれもネット接続なしで読めます。
+TTJ の通常作業は同梱の [TTJ 1.2.0 スキル](ttj-1.2.0/SKILL.md)から、必要な用途別文書だけを参照します。規格全文と詳しい記入例はスキル外の [規格本文](../../../docs/ttj-1.2.0/specification.md)・[JSON 参照形式](../../../docs/ttj-1.2.0/json-format.md)に分離しています。
 
 ## 接続とCLI
 

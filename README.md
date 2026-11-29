@@ -51,17 +51,18 @@ TTJCore/                        # Rust製CLI・Core
 │   ├── app-icon-light.png      # ライト用の透過PNG
 │   ├── app-icon-white.png      # 単色・白の透過PNG
 │   └── app-icon.png            # ダーク用の透過PNG
-├── docs/                       # 操作例
+├── docs/                       # 規格全文・操作例
+│   ├── ttj-1.2.0/              # 規格本文・JSON参照形式・利用例の全文
 │   ├── usage-powershell.md     # PowerShell 7の操作例
 │   ├── usage-bash.md           # Bashの操作例
 │   └── progress-notifications.md # Jobの監視CLI・端末通知
 ├── skills/                     # LLM向け利用スキル
 │   └── ttjcore/                # Coreの利用スキル
 │       ├── references/         # 仕様の参照資料
-│       │   ├── ttj-1.2.0/      # オフラインのTTJ規格・skill
+│       │   ├── ttj-1.2.0/      # 用途別に読むTTJスキル
 │       │   │   ├── SKILL.md
 │       │   │   ├── LICENSE
-│       │   │   └── references/ # specification・json-format・use-cases
+│       │   │   └── references/ # 計画・状態・レビュー・文脈などの短い参照文書
 │       │   └── protocol.md     # CLI・JSON-RPC・eventの仕様
 │       └── SKILL.md            # LLM向けの操作手順
 ├── src/                        # Rustソース
@@ -149,7 +150,7 @@ DB設定はensure・init・serveが使います。call・rpcと各UIは同じpro
 
 CLI・JSON-RPC・eventの仕様は[protocol](skills/ttjcore/references/protocol.md)、LLM向けの入口は[skills/ttjcore/SKILL.md](skills/ttjcore/SKILL.md)です。
 
-Skillには[TTJ 1.2.0規格本文](skills/ttjcore/references/ttj-1.2.0/references/specification.md)・[JSON参照形式](skills/ttjcore/references/ttj-1.2.0/references/json-format.md)とライセンスを固定版として同梱しています。`skills/ttjcore`を参照資料ごとコピーすれば、ネット接続なしでTTJの規則とCoreの操作を確認できます。
+[TTJ 1.2.0 規格本文](docs/ttj-1.2.0/specification.md)・[JSON 参照形式](docs/ttj-1.2.0/json-format.md)・[利用例](docs/ttj-1.2.0/use-cases.md)の全文は docs に配置しています。スキル内には [短い入口と用途別の参照文書](skills/ttjcore/references/ttj-1.2.0/SKILL.md)、ライセンスを同梱します。`skills/ttjcore` を参照資料ごとコピーすれば、通常の作業規則と Core の操作を必要な話題だけオフラインで確認できます。
 
 ## テスト
 

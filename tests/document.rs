@@ -15,12 +15,9 @@ fn bundled_json_examples_match_the_document_schema() {
     for (name, source) in [
         (
             "json-format",
-            include_str!("../skills/ttjcore/references/ttj-1.2.0/references/json-format.md"),
+            include_str!("../docs/ttj-1.2.0/json-format.md"),
         ),
-        (
-            "use-cases",
-            include_str!("../skills/ttjcore/references/ttj-1.2.0/references/use-cases.md"),
-        ),
+        ("use-cases", include_str!("../docs/ttj-1.2.0/use-cases.md")),
     ] {
         let source = source.replace("\r\n", "\n");
         for (index, block) in source.split("```json\n").skip(1).enumerate() {

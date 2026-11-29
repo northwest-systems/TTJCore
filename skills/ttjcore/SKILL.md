@@ -5,9 +5,9 @@ description: TTJCoreでProject・Task・Ticket・Job・Run・Worker・Session・
 
 # TTJCore
 
-計画・依存・実行・完了判定・申し送りの規則は、同梱の[TTJ 1.2.0規格本文](references/ttj-1.2.0/references/specification.md)を読む。記入項目と例は[JSON参照形式](references/ttj-1.2.0/references/json-format.md)で確認する。[ライセンス](references/ttj-1.2.0/LICENSE)も同梱する。
+TTJ の作業規則は同梱の [TTJ 1.2.0 スキル](references/ttj-1.2.0/SKILL.md)から、依頼に対応する短い参照文書だけを読む。JSON の読み書きには [JSON 形式](references/ttj-1.2.0/references/format.md)を追加する。[ライセンス](references/ttj-1.2.0/LICENSE)も同梱する。規格全文・記入例・利用例はスキル外の `docs/ttj-1.2.0/` に配置する。
 
-Coreの利用契約は[protocol](references/protocol.md)を読む。接続・method・record・event・errorをこの文書から確認し、実機の`ttjcore methods`で対応methodとfieldを確認する。
+Core の操作では実機の `ttjcore methods` で対応 method・field を確認する。詳細が必要な場合は [protocol](references/protocol.md) の接続・record・状態・レビュー・event など、該当する節だけを確認する。
 
 レビューは固定担当の 1 Ticket・1 Session で依頼、結果受領、同じ完了条件内の修正と検証まで扱う。差し戻し時の修正 Job は 1 回にまとめる。修正後の再レビューでは Task の Handoff を確認し、同じ Task の後続 Ticket を別 Session で開始する。操作順は[レビューの Core 利用契約](references/protocol.md#レビューの依頼受領引き継ぎ)を参照する。
 
