@@ -23,7 +23,7 @@ ttjcore stop
 - `rpc`はstdio bridge。stdin・stdoutを開いたまま複数のrequestやeventを扱える。
 - `methods`はCoreを起動せずmethod・fieldの情報を返す。同じ情報を`rpc.discover`でも取得できる。
 - `stop`は同じprofileのCoreを停止する。TTJのrecordは変更しない。
-- `watch TICKET [--osc7501]`は対象Ticketの現在の状態・Run進捗を監視する。既定は1行ずつJSON、OSC形式は端末出力のみ。
+- `watch TICKET [--osc7501]`は対象Ticketの現在のJobと状態を監視する。既定は1行ずつJSON、OSC形式は端末出力のみ。
 
 profileは`--home <data-dir>`、未指定時は`TTJCORE_HOME`で選びます。両方を省略するとWindowsは`LOCALAPPDATA/.ttjcore`、Linux・macOSは`$HOME/.ttjcore`です。すべてのclientで同じprofileを使ってください。
 
@@ -64,10 +64,10 @@ Project → Task → Ticket → Jobの階層を持ち、RunはJobに属します
 | Worker | name | id |
 | Session | worker_id | id, started, ended |
 | Project | name | id |
-| Task | objective, criteria。params.parentにProject ID | id, deadline, resume, handoff |
-| Ticket | task_id, session_id, objective | id, worker_id, jobs, exclusions, depends, refs, artifacts, resume |
+| Task | title, criteria。params.parentにProject ID | id, deadline, resume, handoffs, knowledges |
+| Ticket | task_id, session_id, objective | id, worker_id, jobs, exclusions, depends, refs, knowledges, artifacts, resume |
 | Job | objective, criteria | id, instructions |
-| Knowledge | content, basis。params.parentにProject ID | id, supersedes, applies_to |
+| Knowledge | content。params.parentにProject ID | id, supersedes |
 
 Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照結果でもJobオブジェクト配列を返し、各Jobの`runs`にRunを内包します。Ticket の担当と作業定義は確定後に固定します。Job 列への追加はレビュー差し戻し受領時の一括末尾追加に限ります。別 Session への移行は旧 Ticket を閉じ、`refs` に旧 Ticket の ID を指定した新 Ticket を作成します。再レビューには `rereview_of` を使います。
 
@@ -108,13 +108,13 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 
 `project.snapshot`の`tasks`は`{task, tickets}`、各Ticketは`{ticket, jobs}`です。これらのrecordはwrapperで返り、`jobs`は実行順です。snapshotの`knowledge`は`active`なKnowledgeを返します。
 
-`knowledge.list` に `task` または `ticket` を指定すると、作業対象に適用する `active` の Knowledge を `items` で返します。`task` はその Task に直接紐づく項目、`ticket` はその Ticket または親 Task に紐づく項目が対象です。両方に紐づく項目は1回返します。管理や履歴調査では `parent` または `project` で一覧を取得し、ID が分かる場合は `knowledge.get` を使います。
+`knowledge.list` に `task` または `ticket` を指定すると、作業対象に適用する `active` の Knowledge を `items` で返します。`task` は Task の `knowledges[]` が参照する項目を管理・調査用に返します。`ticket` は Ticket の `knowledges[]` が参照する項目だけが対象で、親 Task の参照は含めません。管理や履歴調査では `parent` または `project` で一覧を取得し、ID が分かる場合は `knowledge.get` を使います。
 
 `ticket.snapshot` は Ticket ID または Job ID を `id` に指定します。対象 Ticket、親 Task、Job、Job の最新 Run を単一の読み取りトランザクションで返します。Ticket ID で取得すると現在 Job、Job ID で取得すると指定した Job が返ります。`task.record.handoffs` には、その Ticket 宛ての申し送りと対象 Ticket・Job が持つ申し送りだけを含めます。Job ID で取得した場合は Ticket 共通分と対象 Job の分を返します。Task の申し送りを全件調べる場合は `task.get` を使います。
 
-`ticket.snapshot` の `knowledge` には、対象 Ticket またはその親 Task に適用する `active` の Knowledge が入ります。該当がなければ空配列を返します。
+`ticket.snapshot` の `knowledge` には、対象 Ticket の `knowledges[]` が参照する `active` の Knowledge が入ります。該当がなければ空配列を返します。
 
-適用先の Task ID・Ticket ID は、Knowledge の `applies_to` に指定します。適用先は同じ Project に属します。既存の `active` 項目に紐づけるには `knowledge.update` の `patch.applies_to` を使います。空配列で適用先を解除します。置換する新規項目で `applies_to` を省略すると旧版から適用先を引き継ぎます。未指定の既存項目は管理一覧と個別取得で確認できます。
+Knowledge 本体は `Project.knowledge[]` に保管します。Ticket は `knowledges[]` に同じ Project の Knowledge ID を保持し、`ticket.create` または `ticket.update` の `patch.knowledges` で参照を指定します。空配列で解除できます。Knowledge 自身は適用先参照を持ちません。Task の `knowledges[]` は保管・管理用で、配下 Ticket へ継承しません。
 
 Ticket 作成時に `worker_id` を省略すると、Core が `session_id` の所属 Worker を補完します。両方を指定した場合は、所属が一致する必要があります。保存済みの Ticket と交換文書には担当 Worker の参照も保持します。
 
@@ -162,10 +162,10 @@ update・delete・status.set・Runの操作は直前のgetまたはsnapshotか�
 | record | updateできるfield |
 |---|---|
 | Project | name |
-| Task | objective, criteria, deadline, resume, handoffs（管理操作）, handoff（旧形式） |
-| Ticket | depends, refs, artifacts, resume |
+| Task | title, criteria, deadline, resume, handoffs, knowledges（保管・管理用）, handoff（旧形式） |
+| Ticket | depends, refs, artifacts, resume, knowledges |
 | Job | result, artifacts, resume |
-| Knowledge | status, applies_to（active の項目） |
+| Knowledge | content, status（active の項目だけ） |
 | Worker | name |
 | Session | ended |
 
@@ -187,7 +187,7 @@ responseの`value`は`id, deleted:true, physical:true, records, storage`です�
 
 既存の論理削除済みTaskも、`task.get`へ`include_deleted:true`を付けて最新revisionを取得すれば`task.purge`で整理できます。通常の一覧からは表示されません。物理削除後は`include_deleted:true`でもrecordを取得できず、要約履歴だけをtimelineから参照します。
 
-Knowledgeの`content`・`basis`を訂正する場合は、新しい`knowledge.create`の`supersedes`に旧IDを指定します。同じProjectのactiveなKnowledgeが対象です。旧recordはsupersedとなり、content・basisを保持します。activeなKnowledgeは削除できません。
+Knowledge の理由・根拠は `content` 本文に記載します。誤字など意味を変えない訂正は現行の `active` 版を `knowledge.update` で更新します。内容の世代更新は原則として `knowledge.create` の `supersedes` に旧 ID を指定し、同じ Project の `active` 版を置換します。旧版は `supersed` となり、本文を保持します。置換済みの版は本文・状態・表示を更新できません。新版を採用する Ticket の `knowledges[]` は明示的に更新します。active な Knowledge は削除できません。
 
 ## Runとstatus
 
@@ -202,7 +202,8 @@ Job・Taskをcompletedにするには、status.setに`criteria_met:true`と確�
 | release:true | pausedを解除する際に指定 |
 | resolved:true | waiting・blockedの原因を解消したことを確認して指定 |
 | criteria_met:true, result | Job・Taskをcompletedにする際に指定 |
-| run | 実行由来のTask・Ticket・Job変更で必須。有効なRunとTicketの固定worker_id・session_idを検証。終了・失効したRunは使用不可 |
+| mode: session | Run の有無にかかわらず固定担当の Ticket・Job を更新できる。actor は固定の worker_id・session_id。Task の最終確定は管理者が行う |
+| run | mode: execution で使う有効な Run。終了・失効した Run は使用不可 |
 | retry_of, safety | run.startで再試行する場合の閉じた元Runと停止・安全確認内容。Ticket内に過去Runがある開始ではsafetyが必要 |
 
 同じTicketの別Jobの同時実行、未完了のdependsを飛ばす開始、completed・canceledからの復帰を拒否します。同一Ticketで開いたRunは最大1件です。run.start・run.finish・run.waitのactorは`["<worker-id>","<session-id>"]`とし、固定された担当と一致させます。
@@ -217,7 +218,7 @@ CoreはRunとDB内の更新権を管理します。外部processの起動・監�
 
 ## TTJファイルの入出力
 
-新規エクスポートの文書は `TTJ/1.2.0` です。`TTJ/1.1.0` の文書も取り込めます。既存の 1.1.0 データベースは移行コマンドを実行せずに開けます。1.2.0 で追加したレコードやフィールドを利用するには、それらに対応したクライアントを使います。
+新規エクスポートの文書は `TTJ/1.2.0` です。文書・DB は現行のフィールド形式で用意します。旧 Task.objective・Knowledge.basis・Knowledge.applies_to の自動変換は行いません。1.2.0 で追加したレコードやフィールドを利用するには、それらに対応したクライアントを使います。
 
 `document.export`はoptionalの`project`（Project ID）または`tickets`（Ticket ID配列）で絞り、規格の5キーだけを持つTTJ文書を返します。単一Projectとルートtickets、その担当Worker/Sessionを含めます。`document.import`には`mode:"management", actor, reason, documents`を指定し、documentsにTTJ文書の配列を渡します。分割ファイルを結合して検証し、全レコードと履歴を一括保存します。既存の同一Worker/Sessionは共有でき、ほかの既存IDの上書きは拒否します。Ticketファイルだけを追加する場合は対応Task・Worker・Sessionを先に登録してください。
 
@@ -239,7 +240,7 @@ Ticket中止ではstatus.setにcancel_reasonが必須です。Task中止では�
 
 ## Event
 
-進捗報告は`run.progress`、現在Job/Runを含む原子的な参照は`ticket.snapshot`を使います。percent・messageは標準TTJ recordの外にあるRun wrapperのprogressとして返します。100%の報告では業務状態を変えません。入力制約とOrca向けwatch出力は[進捗APIと通知](../../../docs/progress-notifications.md)を参照してください。
+最小作業単位は Job とし、進捗率・進捗メッセージ・現在作業の別入力は設けません。`run.progress` は受け付けません。現在 Job を含む原子的な参照には `ticket.snapshot` を使います。表示・通知は Job の状態と作業定義から生成します。[監視と通知](../../../docs/progress-notifications.md)を参照してください。
 
 LLMやagentはCoreから直接eventを取得します。UIを経由しません。
 
@@ -263,7 +264,7 @@ optionalのprojectで絞り込めます。cursor省略時は現在位置から�
 
 eventはcommit済みの履歴を参照します。同じoperationの再送では新しいeventを作りません。切断後は最後に受け取ったcursorから再接続します。クライアントはevents.waitまたはevents.subscribeで変更を監視し、必要に応じてsnapshotを更新します。
 
-eventの種類は`record.created`・`record.updated`・`record.deleted`・`status.changed`・`record.imported`・`run.wait_resolved`・`evidence.accepted`・`run.wait_changed`・`run.started`・`run.finished`・`run.progress_changed`・`execution.stop_requested`・`knowledge.superseded`・`review.received`・`review.handoff_saved`・`review.handoff_received`です。eventは変更の概要なので、詳細はgetまたはsnapshotで取得します。Runへのexecution.stop_requestedを受けた場合は、run.getのconstraintsにあるstop_requestedを確認し、実行側で停止に対応してください。
+eventの種類は`record.created`・`record.updated`・`record.deleted`・`status.changed`・`record.imported`・`run.wait_resolved`・`evidence.accepted`・`run.wait_changed`・`run.started`・`run.finished`・`execution.stop_requested`・`knowledge.superseded`・`review.received`・`review.handoff_saved`・`review.handoff_received`です。eventは変更の概要なので、詳細はgetまたはsnapshotで取得します。Runへのexecution.stop_requestedを受けた場合は、run.getのconstraintsにあるstop_requestedを確認し、実行側で停止に対応してください。
 
 実行するagentはrun.start・run.finish・status.setで状態を記録します。CoreはCodex・Claude Codeのprocessを自動で検出・操作しません。
 

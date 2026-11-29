@@ -57,12 +57,12 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-1",
-        "objective": "認証トークン検証エンドポイントを実装して公開可能にする",
         "criteria": [
           "エンドポイント実装と単体テストが完了し全件合格している"
         ],
         "status": "todo",
-        "deadline": "2026-02-05T18:00:00+09:00"
+        "deadline": "2026-02-05T18:00:00+09:00",
+        "title": "認証トークン検証エンドポイントを実装して公開可能にする"
       }
     ]
   },
@@ -112,11 +112,11 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-1",
-        "objective": "認証トークン検証エンドポイントを実装して公開可能にする",
         "criteria": [
           "エンドポイント実装と単体テストが完了し全件合格している"
         ],
-        "status": "doing"
+        "status": "doing",
+        "title": "認証トークン検証エンドポイントを実装して公開可能にする"
       }
     ]
   },
@@ -168,11 +168,11 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-1",
-        "objective": "認証トークン検証エンドポイントを実装して公開可能にする",
         "criteria": [
           "エンドポイント実装と単体テストが完了し全件合格している"
         ],
-        "status": "completed"
+        "status": "completed",
+        "title": "認証トークン検証エンドポイントを実装して公開可能にする"
       }
     ]
   },
@@ -290,11 +290,11 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-2",
-        "objective": "検索APIと検索UIを実装する",
         "criteria": [
           "検索APIエンドポイントと検索画面コンポーネントの双方がテストを通過している"
         ],
-        "status": "doing"
+        "status": "doing",
+        "title": "検索APIと検索UIを実装する"
       }
     ]
   }
@@ -408,11 +408,11 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-2",
-        "objective": "検索APIと検索UIを実装する",
         "criteria": [
           "検索APIエンドポイントと検索画面コンポーネントの双方がテストを通過している"
         ],
-        "status": "doing"
+        "status": "doing",
+        "title": "検索APIと検索UIを実装する"
       }
     ]
   },
@@ -501,11 +501,11 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-3",
-        "objective": "監査ログ用テーブルを追加しマイグレーションを適用する",
         "criteria": [
           "確定スキーマによるマイグレーションが正常適用されている"
         ],
-        "status": "doing"
+        "status": "doing",
+        "title": "監査ログ用テーブルを追加しマイグレーションを適用する"
       }
     ]
   },
@@ -597,11 +597,11 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-3",
-        "objective": "監査ログ用テーブルを追加しマイグレーションを適用する",
         "criteria": [
           "確定スキーマによるマイグレーションが正常適用されている"
         ],
-        "status": "doing"
+        "status": "doing",
+        "title": "監査ログ用テーブルを追加しマイグレーションを適用する"
       }
     ]
   },
@@ -693,11 +693,11 @@ Job 実行中に外部システムの応答や承認を待つ計画内待機（`
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-4",
-        "objective": "v1.1.0 を本番環境へリリースする",
         "criteria": [
           "本番デプロイと疎通確認が完了している"
         ],
-        "status": "waiting"
+        "status": "waiting",
+        "title": "v1.1.0 を本番環境へリリースする"
       }
     ]
   },
@@ -748,12 +748,12 @@ Job 実行中に外部システムの応答や承認を待つ計画内待機（`
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-4",
-        "objective": "v1.1.0 を本番環境へリリースする",
         "criteria": [
           "本番デプロイと疎通確認が完了している"
         ],
         "status": "paused",
-        "resume": "オーナーからリリース凍結解除の指示を受け、かつ変更管理ゲート chg-2026-0201 の承認を確認する"
+        "resume": "オーナーからリリース凍結解除の指示を受け、かつ変更管理ゲート chg-2026-0201 の承認を確認する",
+        "title": "v1.1.0 を本番環境へリリースする"
       }
     ]
   },
@@ -914,11 +914,11 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-4",
-        "objective": "v1.1.0 を本番環境へリリースする",
         "criteria": [
           "ステージング疎通確認と本番リリースが完了している"
         ],
-        "status": "doing"
+        "status": "doing",
+        "title": "v1.1.0 を本番環境へリリースする"
       }
     ]
   },
@@ -1061,6 +1061,8 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
 
 ### サンプル JSON パターン
 
+レビューで差し戻された場合は、同じ Ticket の末尾に範囲内の修正と検証の Job をまとめて追加する。修正と検証を終えたら、修正元 Ticket の PR・コミット・各指摘への対応と検証結果・次の確認点を `Task.handoffs[]` の1件として残す。同じ Task に別の受け渡し待ちがあれば、別の要素として保持する。後続 Ticket は `rereview_of` で修正元を指定し、別 Session の最初の作業操作で再レビューを依頼する。そのとき、対応する要素にだけ `received_by_ticket_id` を記録する。
+
 担当交代の例では、旧 Ticket の確認済み作業と停止位置を Handoff に残し、新しい担当 Ticket を宛先にする。受け手の作業文脈には、その Ticket 宛ての申し送りと自身の作業に結びつく申し送りを渡す。
 
 ```json
@@ -1069,22 +1071,28 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
   "project": {
     "id": "pj-a1b2c3d4-1",
     "name": "ファイルの復旧",
-    "tasks": [{
-      "id": "tsk-e5f6a7b8-1",
-      "objective": "バックアップからファイルを復旧する",
-      "criteria": ["復旧したファイルのチェックサムが一覧の値と一致する"],
-      "handoffs": [{
-        "current_ticket_id": "tkt-c9d0e1f2-1",
-        "target_ticket_id": "tkt-c9d0e1f2-2",
-        "context": "回復したファイルの一覧を照合済み。",
-        "stop_position": "チェックサムの照合前"
-      }]
-    }]
+    "tasks": [
+      {
+        "id": "tsk-e5f6a7b8-1",
+        "criteria": [
+          "復旧したファイルのチェックサムが一覧の値と一致する"
+        ],
+        "handoffs": [
+          {
+            "current_ticket_id": "tkt-c9d0e1f2-1",
+            "target_ticket_id": "tkt-c9d0e1f2-2",
+            "context": "回復したファイルの一覧を照合済み。",
+            "stop_position": "チェックサムの照合前"
+          }
+        ],
+        "title": "バックアップからファイルを復旧する"
+      }
+    ]
   }
 }
 ```
 
-#### パターン 7-A：作業進行中の Task 揮発性 `handoff` スロットと永続正本
+#### パターン 7-A：作業進行中の Task の揮発性 `handoffs`と永続正本
 
 ```json
 {
@@ -1095,23 +1103,25 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-5",
-        "objective": "認証・検索APIのP99レイテンシを50ms以下に改善する",
         "criteria": [
           "ベンチマーク計測でP99レイテンシが50ms以下であることが確認されている"
         ],
         "status": "doing",
-        "handoffs": [{
-          "current_ticket_id": "tkt-7a8b9c0d-1",
-          "worker_id": "wkr-7c8d9e0f-1",
-          "session_id": "ssn-2b3c4d5e-1",
-          "current_job_id": "job-7a8b9c0d-2",
-          "context": "TTLを300秒に変更した cache-ttl-v2.yaml を反映済み。現在ベンチマーク計測を実行中。",
-          "stop_position": "job-7a8b9c0d-2 のウォームアップ完了後・本計測ステップ",
-          "notes": [
-            "TTL 600秒ではメモリ使用率が閾値を超えたため300秒を採用した。"
-          ],
-          "updated": "2026-02-01T15:10:00Z"
-        }]
+        "handoffs": [
+          {
+            "current_ticket_id": "tkt-7a8b9c0d-1",
+            "worker_id": "wkr-7c8d9e0f-1",
+            "session_id": "ssn-2b3c4d5e-1",
+            "current_job_id": "job-7a8b9c0d-2",
+            "context": "TTLを300秒に変更した cache-ttl-v2.yaml を反映済み。現在ベンチマーク計測を実行中。",
+            "stop_position": "job-7a8b9c0d-2 のウォームアップ完了後・本計測ステップ",
+            "notes": [
+              "TTL 600秒ではメモリ使用率が閾値を超えたため300秒を採用した。"
+            ],
+            "updated": "2026-02-01T15:10:00Z"
+          }
+        ],
+        "title": "認証・検索APIのP99レイテンシを50ms以下に改善する"
       }
     ]
   },
@@ -1176,18 +1186,17 @@ Job の 1 回目の実行試行（`run-5a6b7c8d-1`）が一時的な通信エラ
       {
         "id": "cache-ttl-guideline",
         "status": "active",
-        "content": "APIレスポンスキャッシュの標準TTLは300秒とし、メモリ使用率80%未満を維持する",
-        "basis": "tsk-e5f6a7b8-5 のベンチマーク検証において、TTL 600秒ではメモリ逼迫が発生し、300秒でP99 38msとメモリ安全域を両立できたため。"
+        "content": "APIレスポンスキャッシュの標準TTLは300秒とし、メモリ使用率80%未満を維持する\n\n理由: tsk-e5f6a7b8-5 のベンチマーク検証において、TTL 600秒ではメモリ逼迫が発生し、300秒でP99 38msとメモリ安全域を両立できたため。"
       }
     ],
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-5",
-        "objective": "認証・検索APIのP99レイテンシを50ms以下に改善する",
         "criteria": [
           "ベンチマーク計測でP99レイテンシが50ms以下であることが確認されている"
         ],
-        "status": "completed"
+        "status": "completed",
+        "title": "認証・検索APIのP99レイテンシを50ms以下に改善する"
       }
     ]
   },
@@ -1272,11 +1281,11 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-6",
-        "objective": "プレビュー環境を構築して動作確認を完了する",
         "criteria": [
           "プレビュー環境のヘルスチェックが成功している"
         ],
-        "status": "completed"
+        "status": "completed",
+        "title": "プレビュー環境を構築して動作確認を完了する"
       }
     ]
   },
@@ -1357,11 +1366,11 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-7",
-        "objective": "旧CSVエクスポート機能を追加する",
         "criteria": [
           "CSV出力APIとバッチ処理が稼働している"
         ],
-        "status": "canceled"
+        "status": "canceled",
+        "title": "旧CSVエクスポート機能を追加する"
       }
     ]
   },
@@ -1459,11 +1468,11 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-8",
-        "objective": "APIセキュリティ運用規約を策定し承認を得る",
         "criteria": [
           "規約文書が作成され、レビュアーの承認（approved）を得ている"
         ],
-        "status": "doing"
+        "status": "doing",
+        "title": "APIセキュリティ運用規約を策定し承認を得る"
       }
     ]
   },
@@ -1622,25 +1631,23 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
       {
         "id": "security-policy-v0-rule",
         "status": "supersed",
-        "content": "署名鍵のローテーションは日次バッチで一括反映する",
-        "basis": "初期設計時の暫定運用ルールとして採用していた。"
+        "content": "署名鍵のローテーションは日次バッチで一括反映する\n\n理由: 初期設計時の暫定運用ルールとして採用していた。"
       },
       {
         "id": "security-policy-immediate-key-rotation",
         "status": "active",
-        "content": "緊急時の署名鍵ローテーションは即時配信リストへ反映し5分以内に全ゲートウェイへ伝播させる",
-        "basis": "tsk-e5f6a7b8-8 のレビューおよび改訂で合意された新基準。",
+        "content": "緊急時の署名鍵ローテーションは即時配信リストへ反映し5分以内に全ゲートウェイへ伝播させる\n\n理由: tsk-e5f6a7b8-8 のレビューおよび改訂で合意された新基準。",
         "supersedes": "security-policy-v0-rule"
       }
     ],
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-8",
-        "objective": "APIセキュリティ運用規約を策定し承認を得る",
         "criteria": [
           "規約文書が作成され、レビュアーの承認（approved）を得ている"
         ],
-        "status": "completed"
+        "status": "completed",
+        "title": "APIセキュリティ運用規約を策定し承認を得る"
       }
     ]
   },

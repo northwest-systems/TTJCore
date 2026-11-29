@@ -44,7 +44,7 @@ async fn seed(db: &Store) {
     change(
         db,
         "task.create",
-        json!({"parent":"pj-abcdef-1","record":{"id":"tsk-abcdef-1","objective":"Deliver","criteria":["Verified"]}}),
+        json!({"parent":"pj-abcdef-1","record":{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"]}}),
     )
     .await
     .unwrap();
@@ -356,7 +356,7 @@ async fn deletion_retains_dependencies_history_and_knowledge() {
     change(
         &db,
         "knowledge.create",
-        json!({"parent":"pj-abcdef-1","record":{"id":"k","content":"Decision","basis":"Verified"}}),
+        json!({"parent":"pj-abcdef-1","record":{"id":"k","content":"Decision"}}),
     )
     .await
     .unwrap();
@@ -426,21 +426,28 @@ async fn knowledge_replacement_preserves_old_content() {
     change(
         &db,
         "knowledge.create",
-        json!({"parent":"pj-abcdef-1","record":{"id":"old","content":"Old","basis":"Initial"}}),
+        json!({"parent":"pj-abcdef-1","record":{"id":"old","content":"Old"}}),
     )
     .await
     .unwrap();
-    change(&db,"knowledge.create",json!({"parent":"pj-abcdef-1","record":{"id":"new","content":"New","basis":"Correction","supersedes":"old"}})).await.unwrap();
+    change(
+        &db,
+        "knowledge.create",
+        json!({"parent":"pj-abcdef-1","record":{"id":"new","content":"New","supersedes":"old"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         get(&db, "knowledge", "old").await["record"]["status"],
         "supersed"
     );
     let r = get(&db, "knowledge", "new").await;
+    change(&db,"knowledge.update",json!({"id":"new","revision":r["revision"],"patch":{"content":"New corrected text. Reason: correction"}})).await.unwrap();
     assert!(
         change(
             &db,
             "knowledge.update",
-            json!({"id":"new","revision":r["revision"],"patch":{"content":"Overwrite"}})
+            json!({"id":"old","revision":get(&db,"knowledge","old").await["revision"],"patch":{"content":"Overwrite"}})
         )
         .await
         .is_err()
@@ -528,7 +535,7 @@ async fn postgres_contract() {
     .await
     .unwrap();
     let create = json!({"operation":format!("create-{task}"),"parent":id,"record":{
-        "id":task,"objective":"Verify PostgreSQL","criteria":["Contract verified"]}});
+        "id":task,"title":"Verify PostgreSQL","criteria":["Contract verified"]}});
     let created = change(&db, "task.create", create.clone()).await.unwrap();
     assert_eq!(created, change(&db, "task.create", create).await.unwrap());
     let invalid_job = format!("invalid-{job}");
@@ -550,7 +557,7 @@ async fn postgres_contract() {
         &db,
         "knowledge.create",
         json!({"parent":id,"record":{
-        "id":knowledge,"content":"Keep after Task deletion","basis":"Contract test"}}),
+        "id":knowledge,"content":"Keep after Task deletion"}}),
     )
     .await
     .unwrap();
@@ -703,7 +710,7 @@ async fn generated_ids_replay_and_display_metadata_stay_outside_ttj_records() {
         &db,
         "task.create",
         json!({"parent":project["record"]["id"],"record":{
-        "objective":"Deliver","criteria":["Verified"]}}),
+        "title":"Deliver","criteria":["Verified"]}}),
     )
     .await
     .unwrap();
@@ -742,7 +749,7 @@ async fn generated_ids_replay_and_display_metadata_stay_outside_ttj_records() {
     let knowledge = auto(
         &db,
         "knowledge.create",
-        json!({"parent":project["record"]["id"],"record":{"content":"Short IDs","basis":"Contract test"}}),
+        json!({"parent":project["record"]["id"],"record":{"content":"Short IDs"}}),
     )
     .await
     .unwrap();
@@ -802,7 +809,7 @@ async fn snapshot_resolves_current_and_historical_dependencies_across_projects_a
     )
     .await
     .unwrap();
-    change(&db,"task.create",json!({"parent":"pj-abcdef-4","record":{"id":"tsk-abcdef-2","objective":"Approval","criteria":["Approved"]}})).await.unwrap();
+    change(&db,"task.create",json!({"parent":"pj-abcdef-4","record":{"id":"tsk-abcdef-2","title":"Approval","criteria":["Approved"]}})).await.unwrap();
     change(&db,"ticket.create",json!({"record":{"id":"tkt-abcdef-4","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","task_id":"tsk-abcdef-2","objective":"External approval","jobs":[
         {"id":"job-abcdef-4","objective":"Approve","criteria":["Reviewed"]}]}})).await.unwrap();
     ticket(&db, "tkt-abcdef-8", &["job-abcdef-9"], &[]).await;

@@ -62,7 +62,7 @@ async fn seed(db: &Store, jobs: &[&str]) {
         ("project.create", json!({"record":{"id":P,"name":"Review"}})),
         (
             "task.create",
-            json!({"parent":P,"record":{"id":T,"objective":"Deliver","criteria":["Verified"]}}),
+            json!({"parent":P,"record":{"id":T,"title":"Deliver","criteria":["Verified"]}}),
         ),
         ("ticket.create", ticket(A, jobs)),
     ] {
@@ -93,23 +93,50 @@ async fn snapshot(db: &Store) -> Value {
 }
 
 #[tokio::test]
-async fn work_reads_only_include_active_knowledge_linked_to_the_task_or_ticket() {
+async fn work_reads_only_include_active_knowledge_linked_to_the_ticket() {
     let db = database().await;
     seed(&db, &[J]).await;
     admin(&db, "ticket.create", ticket(B, &[K])).await.unwrap();
-    for (id, targets) in [
-        ("shared", json!([T, A])),
-        ("first", json!([A])),
-        ("second", json!([B])),
-        ("unlinked", json!([])),
+    for id in ["shared", "task-only", "first", "second", "unlinked"] {
+        admin(
+            &db,
+            "knowledge.create",
+            json!({"parent":P,"record":{
+                "id":id,"content":"Applicable work rule. Reason: recorded evidence."
+            }}),
+        )
+        .await
+        .unwrap();
+    }
+    for (kind, id, references) in [
+        ("task", T, json!(["shared", "task-only"])),
+        ("ticket", A, json!(["shared", "first"])),
+        ("ticket", B, json!(["second"])),
     ] {
-        admin(&db,"knowledge.create",json!({"parent":P,"record":{
-            "id":id,"content":"Applicable work rule","basis":"Recorded evidence","applies_to":targets
-        }})).await.unwrap();
+        admin(
+            &db,
+            &format!("{kind}.update"),
+            json!({"id":id,
+            "revision":get(&db,kind,id).await["revision"],"patch":{"knowledges":references}}),
+        )
+        .await
+        .unwrap();
     }
     admin(&db,"knowledge.create",json!({"parent":P,"record":{
-        "id":"first-revised","content":"Revised work rule","basis":"New evidence","supersedes":"first"
+        "id":"first-revised","content":"Revised work rule. Reason: new evidence.","supersedes":"first"
     }})).await.unwrap();
+    let superseded = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
+    assert_eq!(superseded["knowledge"].as_array().unwrap().len(), 1);
+    assert_eq!(superseded["knowledge"][0]["record"]["id"], "shared");
+    // Adopting a new generation is an explicit Ticket reference update.
+    admin(
+        &db,
+        "ticket.update",
+        json!({"id":A,"revision":get(&db,"ticket",A).await["revision"],
+        "patch":{"knowledges":["shared","first-revised"]}}),
+    )
+    .await
+    .unwrap();
 
     let ids = |items: &Value| {
         items
@@ -120,25 +147,24 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_task_or_ticket()
             .collect::<Vec<_>>()
     };
     let task_only = db.call("knowledge.list", json!({"task":T})).await.unwrap();
-    assert_eq!(ids(&task_only["items"]), ["shared"]);
+    assert_eq!(ids(&task_only["items"]), ["shared", "task-only"]);
     let first = db.call("ticket.snapshot", json!({"id":J})).await.unwrap();
     assert_eq!(ids(&first["knowledge"]), ["first-revised", "shared"]);
     let second = db
         .call("knowledge.list", json!({"ticket":B}))
         .await
         .unwrap();
-    assert_eq!(ids(&second["items"]), ["second", "shared"]);
+    assert_eq!(ids(&second["items"]), ["second"]);
     assert_eq!(
         get(&db, "knowledge", "unlinked").await["record"]["id"],
         "unlinked"
     );
 
-    let unlinked = get(&db, "knowledge", "unlinked").await;
     admin(
         &db,
-        "knowledge.update",
-        json!({"id":"unlinked","revision":unlinked["revision"],
-        "patch":{"applies_to":[A]}}),
+        "ticket.update",
+        json!({"id":A,"revision":get(&db,"ticket",A).await["revision"],
+        "patch":{"knowledges":["shared","first-revised","unlinked"]}}),
     )
     .await
     .unwrap();
@@ -153,7 +179,7 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_task_or_ticket()
             &db,
             "knowledge.update",
             json!({"id":"first","revision":older["revision"],
-        "patch":{"applies_to":[B]}})
+        "patch":{"content":"Change old version"}})
         )
         .await
         .is_err()
@@ -165,13 +191,21 @@ async fn work_reads_only_include_active_knowledge_linked_to_the_task_or_ticket()
     )
     .await
     .unwrap();
+    let foreign = admin(
+        &db,
+        "knowledge.create",
+        json!({"parent":"pj-review-2",
+        "record":{"id":"foreign","content":"Different project"}}),
+    )
+    .await
+    .unwrap();
     assert!(
         admin(
             &db,
-            "knowledge.create",
-            json!({"parent":"pj-review-2","record":{
-                "content":"Different project","basis":"Separate source","applies_to":[T]
-            }})
+            "ticket.update",
+            json!({"id":A,
+        "revision":get(&db,"ticket",A).await["revision"],
+        "patch":{"knowledges":[foreign["record"]["id"]]}})
         )
         .await
         .is_err()
@@ -585,159 +619,130 @@ async fn review_with_only_out_of_scope_findings_does_not_extend_the_plan() {
 }
 
 #[tokio::test]
-async fn progress_is_run_telemetry_with_atomic_snapshots_and_no_document_fields() {
+async fn removed_progress_method_is_not_advertised_or_accepted() {
     let db = database().await;
-    seed(&db, &[J]).await;
-    start(&db, J, R).await.unwrap();
-    let document = db
-        .call("document.export", json!({"project":P}))
-        .await
-        .unwrap();
-    let p = json!({"operation":"progress-once","id":R,"revision":get(&db,"run",R).await["revision"],"percent":37,"message":"検証中"});
-    let first = execution(&db, "run.progress", p.clone()).await.unwrap();
-    let before_replay = snapshot(&db).await;
-    assert_eq!(execution(&db, "run.progress", p).await.unwrap(), first);
-    assert_eq!(snapshot(&db).await, before_replay);
-    assert_eq!(first["progress"], json!({"percent":37,"message":"検証中"}));
-    assert!(first["record"].get("progress").is_none());
-    assert!(first["constraints"].get("progress").is_none());
-    let current = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
-    assert_eq!(current["run"], first);
-    assert_eq!(current["job"]["record"]["id"], J);
-    assert_eq!(current["task"]["record"]["id"], T);
-    assert_eq!(current["project_id"], P);
-    assert_eq!(current["cursor"], before_replay["cursor"]);
+    let methods = db.call("rpc.discover", json!({})).await.unwrap();
+    assert!(!methods.to_string().contains("run.progress"));
     assert_eq!(
-        db.call("document.export", json!({"project":P}))
+        execution(&db, "run.progress", json!({}))
             .await
-            .unwrap(),
-        document
-    );
-    for (patch, expected) in [
-        (
-            json!({"percent":100}),
-            json!({"percent":100,"message":"検証中"}),
-        ),
-        (json!({"message":null}), json!({"percent":100})),
-        (json!({"percent":null}), Value::Null),
-    ] {
-        let mut p = json!({"id":R,"revision":get(&db,"run",R).await["revision"]});
-        for (key, value) in patch.as_object().unwrap() {
-            p[key] = value.clone();
-        }
-        let result = execution(&db, "run.progress", p).await.unwrap();
-        assert_eq!(result["progress"], expected);
-        assert_eq!(get(&db, "job", J).await["record"]["status"], "doing");
-        assert_eq!(get(&db, "ticket", A).await["record"]["status"], "doing");
-    }
-    let events = db
-        .call("events.list", json!({"cursor":0,"project":P}))
-        .await
-        .unwrap();
-    assert_eq!(
-        events["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|event| event["event"] == "run.progress_changed")
-            .count(),
-        4
+            .unwrap_err()
+            .code,
+        -32601
     );
 }
 
 #[tokio::test]
-async fn progress_rejections_are_unchanged_and_retries_do_not_inherit_telemetry() {
+async fn session_changes_work_during_and_after_an_optional_run() {
     let db = database().await;
     seed(&db, &[J]).await;
     start(&db, J, R).await.unwrap();
-    for patch in [
-        json!({}),
-        json!({"percent":-1}),
-        json!({"percent":101}),
-        json!({"percent":1.5}),
-        json!({"percent":true}),
-        json!({"message":""}),
-        json!({"message":"line\nbreak"}),
-        json!({"message":"\u{009b}"}),
-        json!({"message":"あ".repeat(683)}),
-        json!({"mode":"management","percent":10}),
-    ] {
-        let before = (snapshot(&db).await, get(&db, "run", R).await);
-        let mut p = json!({"id":R,"revision":before.1["revision"]});
-        for (key, value) in patch.as_object().unwrap() {
-            p[key] = value.clone();
-        }
-        assert!(execution(&db, "run.progress", p).await.is_err());
-        assert_eq!(before, (snapshot(&db).await, get(&db, "run", R).await));
-    }
-    let mut p = json!({"id":R,"revision":get(&db,"run",R).await["revision"],"percent":40});
-    let before = snapshot(&db).await;
-    p["actor"] = json!([W, "ssn-review-2"]);
-    assert!(call(&db, "run.progress", p).await.is_err());
-    assert_eq!(before, snapshot(&db).await);
-    assert!(
-        admin(
-            &db,
-            "run.progress",
-            json!({"id":R,"revision":get(&db,"run",R).await["revision"],"percent":40})
-        )
-        .await
-        .is_err()
-    );
-    execution(&db,"run.progress",json!({"id":R,"revision":get(&db,"run",R).await["revision"],"percent":40,"message":"First attempt"})).await.unwrap();
-    let before = snapshot(&db).await;
-    assert!(
-        execution(
-            &db,
-            "run.progress",
-            json!({"id":R,"revision":0,"percent":41})
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(before, snapshot(&db).await);
-    state(&db, "task", T, "paused", json!({})).await.unwrap();
+    let job = get(&db, "job", J).await;
+    let transition = json!({"mode":"session","id":J,"revision":job["revision"],"status":"waiting"});
+    let mut foreign = transition.clone();
+    foreign["actor"] = json!([W, "ssn-review-2"]);
+    assert!(call(&db, "status.set", foreign).await.is_err());
+    execution(&db, "status.set", transition).await.unwrap();
+    assert_eq!(get(&db, "ticket", A).await["record"]["status"], "waiting");
     execution(
         &db,
-        "run.progress",
-        json!({"id":R,"revision":get(&db,"run",R).await["revision"],"message":"Stopping safely"}),
+        "status.set",
+        json!({"mode":"session","id":J,
+        "revision":get(&db,"job",J).await["revision"],"status":"doing","resolved":true}),
     )
     .await
     .unwrap();
-    assert_eq!(get(&db, "task", T).await["record"]["status"], "paused");
+    let completed = json!({"mode":"session","id":J,"revision":get(&db,"job",J).await["revision"],
+        "status":"completed","criteria_met":true,"result":"Verified"});
+    assert!(execution(&db, "status.set", completed).await.is_err());
     finish(&db, R).await;
-    let before = snapshot(&db).await;
-    assert!(
-        execution(
-            &db,
-            "run.progress",
-            json!({"id":R,"revision":get(&db,"run",R).await["revision"],"percent":80})
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(before, snapshot(&db).await);
-    state(&db, "task", T, "doing", json!({"release":true}))
-        .await
-        .unwrap();
-    start(&db, J, "run-review-2").await.unwrap();
-    let current = db.call("ticket.snapshot", json!({"id":A})).await.unwrap();
-    assert_eq!(current["run"]["record"]["id"], "run-review-2");
-    assert!(current["run"].get("progress").is_none());
-    admin(&db,"session.update",json!({"id":S,"revision":get(&db,"session",S).await["revision"],"patch":{"ended":"2026-11-24T00:00:00Z"}})).await.unwrap();
-    let before = snapshot(&db).await;
-    assert!(
-        execution(
-            &db,
-            "run.progress",
-            json!({"id":"run-review-2","revision":current["run"]["revision"],"percent":1})
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(before, snapshot(&db).await);
+    execution(
+        &db,
+        "status.set",
+        json!({"mode":"session","id":J,"revision":get(&db,"job",J).await["revision"],
+        "status":"completed","criteria_met":true,"result":"Verified"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(&db, "ticket", A).await["record"]["status"], "completed");
 }
 
+#[tokio::test]
+async fn knowledge_corrections_keep_history_and_superseded_versions_are_immutable() {
+    let db = database().await;
+    seed(&db, &[J]).await;
+    let first = admin(
+        &db,
+        "knowledge.create",
+        json!({"parent":P,
+        "record":{"id":"correction","content":"Typo. Reason: observed result."}}),
+    )
+    .await
+    .unwrap();
+    let corrected = admin(
+        &db,
+        "knowledge.update",
+        json!({"id":"correction","revision":first["revision"],
+        "patch":{"content":"Corrected. Reason: observed result."}}),
+    )
+    .await
+    .unwrap();
+    assert!(corrected["revision"].as_i64() > first["revision"].as_i64());
+    let events = db
+        .call("timeline.list", json!({"project":P}))
+        .await
+        .unwrap();
+    assert!(
+        events
+            .to_string()
+            .contains("Typo. Reason: observed result.")
+    );
+    assert!(
+        events
+            .to_string()
+            .contains("Corrected. Reason: observed result.")
+    );
+    admin(
+        &db,
+        "knowledge.create",
+        json!({"parent":P,"record":{"id":"generation",
+        "content":"New rule. Reason: new evidence.","supersedes":"correction"}}),
+    )
+    .await
+    .unwrap();
+    let old = get(&db, "knowledge", "correction").await;
+    for params in [
+        json!({"patch":{"content":"Overwrite"}}),
+        json!({"patch":{"status":"active"}}),
+        json!({"patch":{},"display":{"summary":"Overwrite"}}),
+    ] {
+        let mut params = params;
+        params["id"] = json!("correction");
+        params["revision"] = old["revision"].clone();
+        assert!(admin(&db, "knowledge.update", params).await.is_err());
+        assert_eq!(get(&db, "knowledge", "correction").await, old);
+    }
+    assert!(
+        admin(
+            &db,
+            "knowledge.create",
+            json!({"parent":P,
+        "record":{"content":"Invalid scope owner","applies_to":[A]}})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        admin(
+            &db,
+            "knowledge.create",
+            json!({"parent":P,
+        "record":{"content":"Invalid separate reason","basis":"Reason"}})
+        )
+        .await
+        .is_err()
+    );
+}
 #[tokio::test]
 async fn execution_handoff_matches_its_ticket_job_worker_and_session() {
     let db = database().await;

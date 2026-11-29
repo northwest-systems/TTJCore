@@ -28,7 +28,7 @@ session=$(ttj_manage session.create "$(jq -cn --argjson w "$worker" '{record:{wo
 project=$(ttj_manage project.create '{"record":{"name":"CLIサンプル"}}')
 project_id=$(jq -er '.record.id' <<< "$project")
 task=$(ttj_manage task.create "$(jq -cn --arg id "$project_id" \
-  '{parent:$id,record:{objective:"Project名を変更して確認する",criteria:["変更後の名前を取得できる"]}}')")
+  '{parent:$id,record:{title:"Project名を変更して確認する",criteria:["変更後の名前を取得できる"]}}')")
 ticket=$(ttj_manage ticket.create "$(jq -cn --argjson t "$task" --argjson w "$worker" --argjson s "$session" \
   '{record:{task_id:$t.record.id,worker_id:$w.record.id,session_id:$s.record.id,objective:"Project名の更新と確認",
     jobs:[{objective:"Project名の確認",criteria:["名前がCLIサンプル（確認済み）である"]}]}}')")

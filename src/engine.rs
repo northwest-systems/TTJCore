@@ -42,20 +42,25 @@ pub fn terminal(body: &Value) -> bool {
 }
 pub fn view(row: &record::Model) -> Value {
     let mut constraints = row.flags.clone();
-    let progress = constraints
+    constraints
         .as_object_mut()
-        .and_then(|flags| flags.remove("progress"));
-    let mut value = json!({"kind":row.kind,"record":row.body,"revision":row.revision,"deleted":row.deleted,
+        .map(|flags| flags.remove("progress"));
+    let value = json!({"kind":row.kind,"record":row.body,"revision":row.revision,"deleted":row.deleted,
         "started":row.started,"active":row.active,"constraints":constraints,
         "display":row.flags.get("display").cloned().unwrap_or(json!({}))});
-    if let Some(progress) = progress {
-        value["progress"] = progress;
-    }
     value
 }
 pub fn history_summary(value: Value) -> Value {
     let mut body = serde_json::Map::new();
-    for key in ["id", "name", "objective", "status", "started", "ended"] {
+    for key in [
+        "id",
+        "name",
+        "title",
+        "objective",
+        "status",
+        "started",
+        "ended",
+    ] {
         if let Some(field) = value["record"].get(key) {
             body.insert(key.into(), field.clone());
         }
@@ -319,6 +324,7 @@ impl Engine {
         ticket: Option<&record::Model>,
     ) -> Result<Vec<Value>> {
         let project = self.project(task)?;
+        let references = strings(&ticket.unwrap_or(task).body, "knowledges", false)?;
         Ok(self
             .rows
             .values()
@@ -328,34 +334,16 @@ impl Engine {
                     && row.parent.as_deref() == Some(project.as_str())
                     && row.body["status"] == "active"
             })
-            .filter(|row| {
-                row.body["applies_to"].as_array().is_some_and(|targets| {
-                    targets.iter().filter_map(Value::as_str).any(|target| {
-                        target == task.id.as_str()
-                            || ticket.is_some_and(|ticket| target == ticket.id.as_str())
-                    })
-                })
-            })
+            .filter(|row| references.contains(&row.id))
             .map(view)
             .collect())
     }
-    fn validate_knowledge_scope(&self, body: &Value, project: &str, imported: bool) -> Result<()> {
-        for id in strings(body, "applies_to", false)? {
-            let Some(target) = self
-                .rows
-                .get(&id)
-                .filter(|target| imported || !target.deleted)
-            else {
-                if imported {
-                    continue;
-                }
-                return Err(rule("Knowledge scope target does not exist"));
-            };
-            if !matches!(target.kind.as_str(), "task" | "ticket")
-                || self.project(target)? != project
-            {
+    fn validate_knowledge_refs(&self, body: &Value, project: &str) -> Result<()> {
+        for id in strings(body, "knowledges", false)? {
+            let knowledge = self.get(&id)?;
+            if knowledge.kind != "knowledge" || knowledge.parent.as_deref() != Some(project) {
                 return Err(rule(
-                    "Knowledge must apply to Tasks or Tickets in the same Project",
+                    "knowledges must reference Knowledge in the same Project",
                 ));
             }
         }
@@ -569,22 +557,19 @@ impl Engine {
                         &body,
                         &[
                             "id",
-                            "objective",
+                            "title",
                             "criteria",
                             "deadline",
                             "resume",
                             "handoff",
                             "handoffs",
                             "status",
+                            "knowledges",
                         ],
                     )?;
                     initial_status(&mut body)?;
                 } else {
-                    Self::allowed(
-                        &body,
-                        &["id", "content", "basis", "supersedes", "applies_to"],
-                    )?;
-                    self.validate_knowledge_scope(&body, &parent.id, false)?;
+                    Self::allowed(&body, &["id", "content", "supersedes"])?;
                     if let Some(id) = body.get("supersedes") {
                         let mut old = self.get(
                             id.as_str()
@@ -597,11 +582,6 @@ impl Engine {
                             return Err(rule(
                                 "supersedes must reference active Knowledge in the same Project",
                             ));
-                        }
-                        if body.get("applies_to").is_none()
-                            && let Some(targets) = old.body.get("applies_to")
-                        {
-                            body["applies_to"] = targets.clone();
                         }
                         old.body["status"] = json!("supersed");
                         self.save(old, "knowledge.superseded")?;
@@ -620,6 +600,7 @@ impl Engine {
                         "session_id",
                         "objective",
                         "exclusions",
+                        "knowledges",
                         "jobs",
                         "depends",
                         "refs",
@@ -653,6 +634,10 @@ impl Engine {
             body.as_object_mut().unwrap().remove("jobs");
         }
         let id = self.insert(kind, parent, body, display)?;
+        if matches!(kind, "task" | "ticket") {
+            let row = self.get(&id)?;
+            self.validate_knowledge_refs(&row.body, &self.project(&row)?)?;
+        }
         self.insert_jobs(&id, 0, jobs)?;
         self.check_cycles()?;
         self.reconcile()?;
@@ -750,12 +735,20 @@ impl Engine {
     fn authorize_change(&self, p: &Value, target: &record::Model) -> Result<()> {
         match p.get("mode").and_then(Value::as_str) {
             Some("management") => self.authorize_management(p),
+            Some("session") if p.get("run").is_none() => {
+                let ticket = match target.kind.as_str() {
+                    "ticket" => target.clone(),
+                    "job" => self.parent(target)?,
+                    _ => return Err(rule("Session changes require a Ticket or Job")),
+                };
+                self.authorize(&ticket)
+            }
             None | Some("execution") => self.authorize_run(
                 p.get("run")
                     .ok_or_else(|| rule("Execution changes require a current Run ID"))?,
                 target,
             ),
-            _ => Err(invalid("mode must be execution or management")),
+            _ => Err(invalid("mode must be execution, session or management")),
         }
     }
     fn review_ticket(&self, p: &Value) -> Result<record::Model> {
@@ -938,18 +931,19 @@ impl Engine {
         let allowed: &[&str] = match kind {
             "project" => &["name"],
             "task" => &[
-                "objective",
+                "title",
                 "criteria",
                 "deadline",
                 "resume",
                 "handoff",
                 "handoffs",
+                "knowledges",
             ],
-            "ticket" => &["depends", "refs", "artifacts", "resume"],
+            "ticket" => &["depends", "refs", "artifacts", "resume", "knowledges"],
             "job" => &["result", "artifacts", "resume"],
             "worker" => &["name"],
             "session" => &["ended"],
-            "knowledge" => &["status", "applies_to"],
+            "knowledge" => &["content", "status"],
             _ => return Err(rule("Runs are updated through run.finish")),
         };
         Self::allowed(patch, allowed)?;
@@ -973,27 +967,22 @@ impl Engine {
         }
         if kind == "task"
             && row.started
-            && ["objective", "criteria"].iter().any(|field| {
+            && ["title", "criteria"].iter().any(|field| {
                 patch
                     .get(field)
                     .is_some_and(|value| *value != row.body[field])
             })
         {
-            return Err(rule(
-                "Task objective and criteria are fixed after work starts",
-            ));
+            return Err(rule("Task title and criteria are fixed after work starts"));
+        }
+        if kind == "knowledge" && row.body["status"] != "active" {
+            return Err(rule("Superseded Knowledge cannot be updated"));
         }
         if kind == "knowledge"
             && patch.get("status").is_some()
             && !matches!(patch["status"].as_str(), Some("active" | "supersed"))
         {
             return Err(invalid("Knowledge status must be active or supersed"));
-        }
-        if kind == "knowledge"
-            && patch.get("applies_to").is_some()
-            && row.body["status"] != "active"
-        {
-            return Err(rule("Only active Knowledge may change its scope"));
         }
         if p.get("display").is_some() {
             let display = Self::display(p.get("display"))?;
@@ -1005,7 +994,7 @@ impl Engine {
             }
         }
         if (kind == "task"
-            && ["objective", "criteria", "deadline", "handoffs"]
+            && ["title", "criteria", "deadline", "handoffs", "knowledges"]
                 .iter()
                 .any(|field| patch.get(field).is_some()))
             || (kind == "ticket" && patch.get("depends").is_some())
@@ -1031,8 +1020,8 @@ impl Engine {
         } else {
             Self::validate(kind, &row.body)?;
         }
-        if kind == "knowledge" && patch.get("applies_to").is_some() {
-            self.validate_knowledge_scope(&row.body, &self.project(&row)?, false)?;
+        if matches!(kind, "task" | "ticket") && patch.get("knowledges").is_some() {
+            self.validate_knowledge_refs(&row.body, &self.project(&row)?)?;
         }
         if kind == "task" && patch.get("handoff").is_some() && p["mode"] != "management" {
             let run = self.get(&text(p, "run")?)?;
@@ -1190,19 +1179,7 @@ impl Engine {
     }
     pub fn set_status(&mut self, p: &Value) -> Result<Value> {
         let row = self.expect(p)?;
-        if p["mode"] == "session" && row.kind == "job" && p.get("run").is_none() {
-            let ticket = self.parent(&row)?;
-            self.authorize(&ticket)?;
-            if self
-                .descendants(&ticket.id)
-                .iter()
-                .any(|row| row.kind == "run" && row.active)
-            {
-                return Err(rule("Use the active Run to change Job status"));
-            }
-        } else {
-            self.authorize_change(p, &row)?;
-        }
+        self.authorize_change(p, &row)?;
         self.set_status_inner(p)
     }
     fn set_status_inner(&mut self, p: &Value) -> Result<Value> {
@@ -1552,53 +1529,6 @@ impl Engine {
         run.active = false;
         let id = run.id.clone();
         self.save(run, "run.finished")?;
-        Ok(self.record_view(&self.get(&id)?))
-    }
-    pub fn report_progress(&mut self, p: &Value) -> Result<Value> {
-        if p.get("mode").is_some_and(|mode| mode != "execution") {
-            return Err(rule(
-                "Run progress must be reported by its execution Session",
-            ));
-        }
-        let mut run = self.expect(p)?;
-        self.authorize_run(&json!(run.id), &run)?;
-        if p.get("percent").is_none() && p.get("message").is_none() {
-            return Err(invalid("percent or message is required"));
-        }
-        let mut progress = run.flags.get("progress").cloned().unwrap_or(json!({}));
-        for field in ["percent", "message"] {
-            let Some(value) = p.get(field) else {
-                continue;
-            };
-            if value.is_null() {
-                progress.as_object_mut().unwrap().remove(field);
-                continue;
-            }
-            if field == "percent" {
-                if value.as_u64().is_none_or(|percent| percent > 100) {
-                    return Err(invalid("percent must be an integer from 0 to 100 or null"));
-                }
-            } else {
-                let message = text(p, "message")?;
-                if message.len() > 2048
-                    || message
-                        .chars()
-                        .any(|c| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c))
-                {
-                    return Err(invalid(
-                        "message must be a single line of at most 2048 UTF-8 bytes without control characters",
-                    ));
-                }
-            }
-            progress[field] = value.clone();
-        }
-        if progress.as_object().unwrap().is_empty() {
-            run.flags.as_object_mut().unwrap().remove("progress");
-        } else {
-            run.flags["progress"] = progress;
-        }
-        let id = run.id.clone();
-        self.save(run, "run.progress_changed")?;
         Ok(self.record_view(&self.get(&id)?))
     }
     fn authorize_run(&self, value: &Value, target: &record::Model) -> Result<()> {
@@ -2181,12 +2111,12 @@ impl Engine {
             }
             self.dependencies(ticket)?;
         }
-        for change in self
-            .changes
-            .iter()
-            .filter(|change| change.row.kind == "knowledge" && change.event == "record.created")
+        for row in self
+            .rows
+            .values()
+            .filter(|row| matches!(row.kind.as_str(), "task" | "ticket") && !row.deleted)
         {
-            self.validate_knowledge_scope(&change.row.body, &change.project, true)?;
+            self.validate_knowledge_refs(&row.body, &self.project(row)?)?;
         }
         self.check_cycles()?;
         Ok(json!({"imported": count}))
@@ -2206,7 +2136,6 @@ impl Engine {
             "run.start" => self.start_run(p),
             "run.finish" => self.finish_run(p),
             "run.wait" => self.wait_run(p),
-            "run.progress" => self.report_progress(p),
             _ => {
                 let (kind, action) = method
                     .split_once('.')

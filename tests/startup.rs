@@ -24,7 +24,7 @@ impl Profile {
 }
 
 #[test]
-fn watch_streams_current_progress_and_exits_only_when_ticket_is_terminal() {
+fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
     #[cfg(unix)]
     let temp_root = PathBuf::from("/tmp");
     #[cfg(windows)]
@@ -48,12 +48,44 @@ fn watch_streams_current_progress_and_exits_only_when_ticket_is_terminal() {
             "protocol":ttjcore::PROTOCOL,
             "workers":[{"id":"wkr-abcdef-1","name":"Watcher"}],
             "sessions":[{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}],
-            "project":{"id":"pj-abcdef-1","name":"Watch","tasks":[{"id":"tsk-abcdef-1","objective":"Watch progress","criteria":["Verified"],"status":"doing"}]},
-            "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Verify","status":"doing",
-                "jobs":[{"id":"job-abcdef-1","objective":"Observe","criteria":["Verified"],"status":"doing","runs":[{"id":"run-abcdef-1","started":"2026-01-01T00:00:00Z"}]}]}]
+            "project":{"id":"pj-abcdef-1","name":"Watch",
+                "knowledge":[{"id":"first-knowledge","content":"First context"},{"id":"second-knowledge","content":"Second context"},{"id":"task-knowledge","content":"Stored Task context"}],
+                "tasks":[{"id":"tsk-abcdef-1","title":"Watch state","criteria":["Verified"],"status":"doing","knowledges":["task-knowledge"],
+                    "handoffs":[{"current_ticket_id":"tkt-abcdef-1","context":"First handoff"},{"current_ticket_id":"tkt-abcdef-2","context":"Second handoff"}]}]},
+            "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Verify","status":"doing","knowledges":["first-knowledge"],
+                "jobs":[{"id":"job-abcdef-1","objective":"Observe","criteria":["Verified"],"status":"doing","runs":[{"id":"run-abcdef-1","started":"2026-01-01T00:00:00Z"}]}]},
+                {"id":"tkt-abcdef-2","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Other work","knowledges":["second-knowledge"],
+                    "jobs":[{"id":"job-abcdef-2","objective":"Other check","criteria":["Verified"]}]}]
         }]}),
     );
     let before = call("ticket.snapshot", serde_json::json!({"id":"tkt-abcdef-1"}));
+    assert_eq!(before["knowledge"].as_array().unwrap().len(), 1);
+    assert_eq!(before["knowledge"][0]["record"]["id"], "first-knowledge");
+    assert_eq!(
+        before["task"]["record"]["handoffs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        before["task"]["record"]["handoffs"][0]["context"],
+        "First handoff"
+    );
+    let other = call("ticket.snapshot", serde_json::json!({"id":"tkt-abcdef-2"}));
+    assert_eq!(other["knowledge"].as_array().unwrap().len(), 1);
+    assert_eq!(other["knowledge"][0]["record"]["id"], "second-knowledge");
+    assert_eq!(
+        other["task"]["record"]["handoffs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        other["task"]["record"]["handoffs"][0]["context"],
+        "Second handoff"
+    );
     let refused = profile.command(&["watch", "tkt-abcdef-1", "--osc7501"]);
     assert!(!refused.status.success());
     assert!(refused.stdout.is_empty());
@@ -98,14 +130,11 @@ fn watch_streams_current_progress_and_exits_only_when_ticket_is_terminal() {
     };
     assert_eq!(next(), before);
     call(
-        "run.progress",
-        serde_json::json!({"actor":["wkr-abcdef-1","ssn-abcdef-1"],"reason":"Verify live progress","id":"run-abcdef-1","revision":before["run"]["revision"],"percent":37,"message":"検証中"}),
+        "status.set",
+        serde_json::json!({"mode":"session","actor":["wkr-abcdef-1","ssn-abcdef-1"],"reason":"External result pending","id":"job-abcdef-1","revision":before["job"]["revision"],"status":"waiting"}),
     );
     let updated = next();
-    assert_eq!(
-        updated["run"]["progress"],
-        serde_json::json!({"percent":37,"message":"検証中"})
-    );
+    assert_eq!(updated["job"]["record"]["status"], "waiting");
     assert!(updated["cursor"].as_i64().unwrap() > before["cursor"].as_i64().unwrap());
     call(
         "run.finish",
@@ -113,11 +142,11 @@ fn watch_streams_current_progress_and_exits_only_when_ticket_is_terminal() {
     );
     let ended = next();
     assert_eq!(ended["run"]["active"], false);
-    assert_eq!(ended["ticket"]["record"]["status"], "doing");
+    assert_eq!(ended["ticket"]["record"]["status"], "waiting");
     assert!(watcher.0.try_wait().unwrap().is_none());
     call(
         "status.set",
-        serde_json::json!({"mode":"management","actor":["owner"],"reason":"Verified completion","id":"job-abcdef-1","revision":ended["job"]["revision"],"status":"completed","criteria_met":true,"result":"Observed progress"}),
+        serde_json::json!({"mode":"management","actor":["owner"],"reason":"Verified completion","id":"job-abcdef-1","revision":ended["job"]["revision"],"status":"completed","resolved":true,"criteria_met":true,"result":"Observed state"}),
     );
     assert_eq!(next()["ticket"]["record"]["status"], "completed");
     for _ in 0..100 {
@@ -214,17 +243,30 @@ fn installed_profiles_keep_their_own_settings_and_core_lifecycle() {
     };
     let success = |profile: &str, args: &[&str]| {
         let result = run(profile, args);
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         result
     };
     success("first", &["ensure", "--saved"]);
     success("second", &["ensure", "--saved"]);
-    success("first", &["call", "project.create", "--params",
-        r#"{"actor":["operator"],"reason":"Profile isolation","record":{"name":"Only in first"}}"#]);
+    success(
+        "first",
+        &[
+            "call",
+            "project.create",
+            "--params",
+            r#"{"actor":["operator"],"reason":"Profile isolation","record":{"name":"Only in first"}}"#,
+        ],
+    );
     let count = |profile| {
         let output = success(profile, &["call", "project.list"]);
         serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"]["items"]
-            .as_array().unwrap().len()
+            .as_array()
+            .unwrap()
+            .len()
     };
     assert_eq!((count("first"), count("second")), (1, 0));
     assert!(first.0.join("core.sqlite").is_file());
@@ -266,8 +308,8 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
         "protocol":ttjcore::PROTOCOL,
         "workers":[{"id":"wkr-abcdef-1","name":"Operator"}],
         "sessions":[{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}],
-        "project":{"id":"pj-abcdef-1","name":"CLI files","tasks":[{"id":"tsk-abcdef-1","objective":"Deliver","criteria":["Verified"],"handoff":{"notes":["Check publication"]}}]},
-        "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Prepare","exclusions":["Publish"],"jobs":[{"id":"job-abcdef-1","objective":"Draft","criteria":["Checked"]}]}]
+        "project":{"id":"pj-abcdef-1","name":"CLI files","knowledge":[{"id":"file-knowledge","content":"File context. Reason: verified requirement."}],"tasks":[{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"],"handoff":{"notes":["Check publication"]}}]},
+        "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","objective":"Prepare","knowledges":["file-knowledge"],"exclusions":["Publish"],"jobs":[{"id":"job-abcdef-1","objective":"Draft","criteria":["Checked"]}]}]
     })).unwrap();
     let source = first.0.join("source.json");
     document.write(&source).unwrap();

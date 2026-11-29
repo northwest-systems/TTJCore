@@ -428,7 +428,6 @@ fn is_mutation(method: &str) -> bool {
             | "run.start"
             | "run.finish"
             | "run.wait"
-            | "run.progress"
             | "job.accept_evidence"
             | "ticket.review_request"
             | "ticket.review_result"
@@ -693,7 +692,6 @@ pub fn discover() -> Value {
         json!({"name":"document.export","mutates":false,"required":[],"optional":["project","tickets"]}),
         json!({"name":"document.import","mutates":true,"required":["actor","reason","documents"]}),
         json!({"name":"run.wait","mutates":true,"required":["actor","reason","id","revision","wait"]}),
-        json!({"name":"run.progress","mutates":true,"required":["actor","reason","id","revision"],"optional":["percent","message"],"description":"Report current Run telemetry; percent or message is required, null clears a field"}),
         json!({"name":"ticket.snapshot","mutates":false,"required":["id"],"description":"Read by Ticket or Job ID with parent Task, latest Run, scoped Knowledge and cursor atomically"}),
         json!({"name":"task.purge","mutates":true,"required":["actor","id","revision"],
             "description":"Physically remove a terminal Task and all descendants; retain summary history and Knowledge; reject external Ticket references"}),
@@ -710,34 +708,34 @@ pub fn discover() -> Value {
     json!({"methods":methods,
         "record_fields":{
             "project":{"required":["name"]},
-            "task":{"required":["objective","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status"]},
+            "task":{"required":["title","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status","knowledges"]},
             "worker":{"required":["name"]},
             "session":{"required":["worker_id"],"optional":["started","ended"]},
-            "ticket":{"required":["task_id","session_id","objective"],"optional":["worker_id","jobs","exclusions","depends","refs","rereview_of","artifacts","resume","status"],
+            "ticket":{"required":["task_id","session_id","objective"],"optional":["worker_id","jobs","exclusions","depends","refs","knowledges","rereview_of","artifacts","resume","status"],
                 "jobs":"Array of complete Job objects; IDs and order are fixed atomically"},
             "job":{"required":["objective","criteria"],"optional":["instructions","status"]},
-            "knowledge":{"required":["content","basis"],"parent":"Project ID in params.parent","optional":["supersedes","applies_to"]}
+            "knowledge":{"required":["content"],"parent":"Project ID in params.parent","optional":["supersedes"]}
         },
         "field_types":{
             "criteria":"Non-empty array of non-empty strings",
             "actor":"Management actor identifiers, or [worker_id, session_id] for Run execution",
             "depends":"Array of Ticket IDs",
-            "applies_to":"Task or Ticket IDs in the Knowledge's Project",
+            "knowledges":"Knowledge IDs stored in the same Project; Ticket references alone supply work context",
             "handoffs":"Volatile Task Handoff array; legacy handoff object remains readable",
             "deadline":"Timezone-qualified RFC 3339 datetime",
             "id":"wkr-<9 alphanumerics>, ssn-<Worker ID>-<positive increment>, or <pj|tsk|tkt|job|run>-<6 or 8 alphanumerics>-<positive increment>; generated when omitted. Legacy Worker and Session IDs remain valid.",
             "revision":"Integer returned by the latest read"
         },
         "editable_fields":{
-            "project":["name"],"task":["objective","criteria","deadline","resume","handoffs","handoff"],
-            "ticket":["depends","refs","artifacts","resume"],
-            "job":["result","artifacts","resume"],"knowledge":["status","applies_to"],"worker":["name"],"session":["ended"]
+            "project":["name"],"task":["title","criteria","deadline","resume","handoffs","handoff","knowledges"],
+            "ticket":["depends","refs","artifacts","resume","knowledges"],
+            "job":["result","artifacts","resume"],"knowledge":["content","status"],"worker":["name"],"session":["ended"]
         },
         "display_metadata":{"storage":"Outside TTJ record; returned as wrapper.display",
             "fields":{"summary":"Short string for cards","icon":"User-defined icon key"},
             "write":"Optional display object on create/update; inline Job definitions may include display"},
         "mutation_options":{
-        "mode":"execution (requires current Run), management (requires a configured principal), or session (Job status without an active Run)",
+        "mode":"execution (requires current Run), management (requires a configured principal), or session (assigned Ticket/Job changes with or without a Run)",
         "operation":"Caller-generated unique id for safe retries; generated when omitted",
         "revision":"Revision returned by the latest read; required for updates/deletes",
         "criteria_met":"Required true, with result evidence, for Task/Job completion",

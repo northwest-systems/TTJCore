@@ -17,7 +17,7 @@
 - [定義] `protocol` の値は規格名と版を1項目で識別し、同じ文書内の子レコードへの転記は不要。
 - [必須] Project・Task・Ticket・Job・Run の ID は `<接頭辞>-<英数字6桁または8桁>-<正の連番>` とする。新規 Worker は `wkr-<固有の英数字9桁>`、新規 Session は `ssn-<Worker ID>-<Worker 内の正の連番>` とする。連番は1始まりで先頭にゼロを付けない。例は `wkr-01234abcd` と `ssn-wkr-01234abcd-10`。既存の Worker・Session ID は保持する。
 - [例] ID・名称・時刻・成果物参照はすべて架空の値。
-- [定義] `objective` は Task・Ticket・Job すべてで「何を達成したいか」を表す。
+- [定義] Task は必須の `title` で作業を識別し、成果の合否は `criteria` で判定する。Ticket・Job の `objective` は「何を達成したいか」を表す。
 - [定義] `criteria` は Task・Job の完了を確認する条件の一覧。各条件は確認対象と合格になる状態が分かり、同じ証拠から一意に判定できる形で書く。
 - [例] 「公開案内の『開催日時』欄に 6月15日 14:00 と表示される」。公開画面を目視して照合できる。
 - [定義] Task・Ticket・Job の `status` は `todo`・`doing`・`waiting`・`paused`・`blocked`・`completed`・`canceled` の7値。
@@ -85,7 +85,8 @@
 ## 4. Task（`project.tasks[]` の要素）
 
 - [必須] `id: string`：Task の自動採番 ID（`tsk-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
-- [必須] `objective: string`：長寿命の成果目標。
+- [必須] `title: string`：Task を識別する空でない題名。成果の合否は `criteria` で判定する。
+- [任意] `knowledges: array<string>`：同じ Project の Knowledge ID の保管用参照。管理・履歴調査用で、配下 Ticket の作業文脈には継承しない。
 - [必須] `criteria: array<string>`：Task 全体の完了を、証拠から一意に判定できる条件を1件以上書く。
 - [任意] `status: string`：作業状態（`todo`・`doing`・`waiting`・`paused`・`blocked`・`completed`・`canceled`。新規作成時の未指定は `todo`）。Run を持たない Task の計画内待機にも `waiting` を用いる。
 - [任意] `deadline: string`：期限がある Task だけに完了期限（タイムゾーン付き ISO 8601）を書く。省略時は期限未設定として扱い、期限を過ぎてもそれだけで作業状態は変更しない。
@@ -104,11 +105,11 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-1",
-        "objective": "勉強会の案内を用意する",
         "criteria": [
           "日時・会場・申込方法が正しい案内文が確定している"
         ],
-        "deadline": "2026-01-08T18:00:00+09:00"
+        "deadline": "2026-01-08T18:00:00+09:00",
+        "title": "勉強会の案内を用意する"
       }
     ]
   }
@@ -122,6 +123,7 @@
 - [必須] `worker_id: string`：担当する単一の `Worker.id`（`wkr-*`）。確定後の変更は禁止。
 - [必須] `session_id: string`：担当する単一の `Session.id`（`ssn-*`）。確定後の変更は禁止。
 - [必須] `objective: string`：達成したい目標。
+- [任意] `knowledges: array<string>`：同じ Project に保管された Knowledge の ID 参照。作業文脈には、この配列が参照する `active` の版だけを渡す。
 - [任意] `exclusions: array<string>`：その Ticket でやらないこと・除外事項（空配列時は省略可）。LLM や担当者間の認識すり合わせ精度を上げるために記載する（`Job` には置かない）。
 - [任意] `status: string`：作業状態（`todo`・`doing`・`waiting`・`paused`・`blocked`・`completed`・`canceled`。新規作成時の未指定は `todo`）。
 - [任意] `depends: array<string>`：実行依存（先に `completed` になる必要がある前提 Ticket の ID `tkt-*` の配列、空配列時は省略可）。循環依存は禁止。
@@ -163,12 +165,12 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-1",
-        "objective": "勉強会の案内を用意する",
         "criteria": [
           "日時・会場・申込方法が正しい案内文が確定している"
         ],
         "status": "todo",
-        "deadline": "2026-01-08T18:00:00+09:00"
+        "deadline": "2026-01-08T18:00:00+09:00",
+        "title": "勉強会の案内を用意する"
       }
     ]
   }
@@ -225,10 +227,10 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-1",
-        "objective": "勉強会の案内を用意する",
         "criteria": [
           "日時・会場・申込方法が正しい案内文が確定している"
-        ]
+        ],
+        "title": "勉強会の案内を用意する"
       }
     ]
   },
@@ -526,7 +528,7 @@
 
 ## 9. Run（`tickets[].jobs[].runs[]` の要素）
 
-- [定義] `Run` は Job の1回の実行試行を記録する正本。各 `Job` オブジェクトの内部フィールド `runs`（未実行等の空配列時は `[]` または記載省略）として保持し、実行中であれば `result`（および `ended`）がまだ無く、終了確定時に `result`（および確認できれば `ended`）を記録する。
+- [定義] `Run` は Job に属する実行試行を任意で記録する正本。Core は実行がコマンドかどうかを判別しない。各 `Job` オブジェクトの内部フィールド `runs`（未実行等の空配列時は `[]` または記載省略）として保持し、実行中であれば `result`（および `ended`）がまだ無く、終了確定時に `result`（および確認できれば `ended`）を記録する。
 - [禁止] `Run` を `Job` の外に配置する、または `Run` 内に外出し用の冗長な逆参照を持たせる。
 - [必須] `id: string`：実行試行を識別する自動採番 ID（`run-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `started: string`：実作業開始時刻（ISO 8601）。
@@ -638,23 +640,25 @@
     "tasks": [
       {
         "id": "tsk-e5f6a7b8-1",
-        "objective": "勉強会の案内を用意する",
         "criteria": [
           "日時・会場・申込方法が正しい案内文が確定している"
         ],
         "status": "doing",
-        "handoffs": [{
-          "current_ticket_id": "tkt-c9d0e1f2-3",
-          "worker_id": "wkr-7c8d9e0f-1",
-          "session_id": "ssn-2b3c4d5e-2",
-          "current_job_id": "job-1a2b3c4d-7",
-          "context": "レビュー指摘3件のうち日時表記と申込URLを修正済み。残り1件の会場アクセス表記を反映中。",
-          "stop_position": "会場アクセス節の照合前",
-          "notes": [
-            "最新ドラフトは drafts/invitation-v2.md に保存済み。"
-          ],
-          "updated": "2026-01-01T03:10:00Z"
-        }]
+        "handoffs": [
+          {
+            "current_ticket_id": "tkt-c9d0e1f2-3",
+            "worker_id": "wkr-7c8d9e0f-1",
+            "session_id": "ssn-2b3c4d5e-2",
+            "current_job_id": "job-1a2b3c4d-7",
+            "context": "レビュー指摘3件のうち日時表記と申込URLを修正済み。残り1件の会場アクセス表記を反映中。",
+            "stop_position": "会場アクセス節の照合前",
+            "notes": [
+              "最新ドラフトは drafts/invitation-v2.md に保存済み。"
+            ],
+            "updated": "2026-01-01T03:10:00Z"
+          }
+        ],
+        "title": "勉強会の案内を用意する"
       }
     ]
   }
@@ -664,8 +668,8 @@
 ## 11. 長期知識（`project.knowledge[]` の要素）
 
 - [任意] Project の `knowledge`（`project.knowledge[]`、空配列時は省略可）に再利用する知見を残す。
-- [任意] `applies_to: array<string>`：同じ Project に属する適用先の Task ID または Ticket ID の一覧。例は `["tsk-e5f6a7b8-1","tkt-c9d0e1f2-1"]`。空または未指定の項目は個別参照・管理一覧で取得できる。
-- [必須] 記録する場合は `content: string` に残す内容、`basis: string` に根拠・判断理由・出典をまとめる。
+- [必須] Knowledge 本体は `Project.knowledge[]` に保管する。Knowledge は適用先参照を持たず、Ticket の `knowledges[]` が同じ Project の Knowledge ID を参照する。
+- [必須] 記録する場合は `content: string` に内容と根拠・判断理由・出典をまとめる。独立した `basis` は持たない。
 - [必須] 元の Task・Ticket がなくても内容と判断経緯を理解できる。
 - [必須] 知識は `id` で識別し、採用状態と変更履歴を保持する。
 - [定義] 知識の `status` は `active`・`supersed` の2値（v1.0.0 の綴りを維持）。
@@ -673,6 +677,7 @@
 - [定義] 将来の予定も、その予定を現在の知識として保持するため `active`。
 - [必須] 採用中の旧知識を置換する場合は `supersedes` に同じ Project の旧知識の ID を書く。
 - [必須] 置換時は旧記録の `supersed` と新記録の `active` を同時確定する。
+- [必須] 誤字の訂正は現行版を update し、内容の世代更新は原則 supersede とする。置換済みの版は更新できない。新版を採用するときは Ticket の `knowledges[]` を明示的に更新する。
 - [例] 次は過去の記録、現在使う記録、現在の予定を表した例。
 
 ```json
@@ -685,21 +690,18 @@
       {
         "id": "invitation-short-form",
         "status": "supersed",
-        "content": "申込先を中心に短い案内を作る",
-        "basis": "初回の案内作成時に、読む量を減らす方針として採用した。"
+        "content": "申込先を中心に短い案内を作る\n\n理由: 初回の案内作成時に、読む量を減らす方針として採用した。"
       },
       {
         "id": "invitation-required-details",
         "status": "active",
-        "content": "案内には日時・会場・申込方法をすべて記載する",
-        "basis": "初回案内後に日時と会場の質問が相次いだため、必要情報を案内だけで確認できる方針へ変更した。",
+        "content": "案内には日時・会場・申込方法をすべて記載する\n\n理由: 初回案内後に日時と会場の質問が相次いだため、必要情報を案内だけで確認できる方針へ変更した。",
         "supersedes": "invitation-short-form"
       },
       {
         "id": "invitation-automation-plan",
         "status": "active",
-        "content": "次回は案内配信の自動化を検討する予定。",
-        "basis": "準備作業を減らすため、次回の検討事項として記録する。効果と運用負担は今後確認する。"
+        "content": "次回は案内配信の自動化を検討する予定。\n\n理由: 準備作業を減らすため、次回の検討事項として記録する。効果と運用負担は今後確認する。"
       }
     ]
   }
@@ -712,3 +714,65 @@
 - [定義] イベント ID（`id`）・一括操作名（`operation`）・対象 ID（`target`）・変更種別（`event`）・変更前後の値（`from` / `to`）・実行主体（`worker_id` / `session_id`）・時刻（`timestamp`）・理由（`reason`）・関連実行（`run`）を記録項目として扱う。
 - [任意] 管理情報は更新手段側で補完し、同等の監査履歴形式を使う。
 - [禁止] 補完できない事実を捏造する、または各階層へ手入力させる。
+
+### Project に保管した Knowledge の Ticket 参照
+
+Knowledge 本体を複製せず、Ticket の `knowledges[]` に ID を記載する。親 Task の `knowledges[]` は管理・保管用で、Ticket の作業文脈へ継承しない。
+
+```json
+{
+  "protocol": "TTJ/1.2.0",
+  "workers": [
+    {
+      "id": "wkr-01234abcd",
+      "name": "担当者"
+    }
+  ],
+  "sessions": [
+    {
+      "id": "ssn-wkr-01234abcd-1",
+      "worker_id": "wkr-01234abcd"
+    }
+  ],
+  "project": {
+    "id": "pj-a1b2c3d4-1",
+    "name": "案内の運営",
+    "knowledge": [
+      {
+        "id": "notice-rule",
+        "content": "案内には日時・会場・申込先を記載する。理由: 参加者が案内だけで判断できるようにする。"
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tsk-e5f6a7b8-1",
+        "title": "案内を用意する",
+        "criteria": [
+          "案内文の日時・会場・申込先が確定情報と一致する"
+        ]
+      }
+    ]
+  },
+  "tickets": [
+    {
+      "id": "tkt-c9d0e1f2-1",
+      "task_id": "tsk-e5f6a7b8-1",
+      "worker_id": "wkr-01234abcd",
+      "session_id": "ssn-wkr-01234abcd-1",
+      "objective": "案内文を作成する",
+      "knowledges": [
+        "notice-rule"
+      ],
+      "jobs": [
+        {
+          "id": "job-1a2b3c4d-1",
+          "objective": "案内文を作成して照合する",
+          "criteria": [
+            "日時・会場・申込先が確定情報と一致する"
+          ]
+        }
+      ]
+    }
+  ]
+}
+```

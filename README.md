@@ -35,7 +35,7 @@ ttjcore call project.list
 
 - [PowerShell 7](docs/usage-powershell.md)
 - [Bash](docs/usage-bash.md)（JSON処理にjqを使用）
-- [進捗API・監視CLI・Orca通知](docs/progress-notifications.md)
+- [Jobの監視CLI・端末通知](docs/progress-notifications.md)
 
 ## フォルダ構造
 
@@ -54,7 +54,7 @@ TTJCore/                        # Rust製CLI・Core
 ├── docs/                       # 操作例
 │   ├── usage-powershell.md     # PowerShell 7の操作例
 │   ├── usage-bash.md           # Bashの操作例
-│   └── progress-notifications.md # 進捗API・監視CLI・Orca通知
+│   └── progress-notifications.md # Jobの監視CLI・端末通知
 ├── skills/                     # LLM向け利用スキル
 │   └── ttjcore/                # Coreの利用スキル
 │       ├── references/         # 仕様の参照資料
@@ -71,7 +71,7 @@ TTJCore/                        # Rust製CLI・Core
 │   ├── ipc.rs                  # ローカルIPC・stdio bridge
 │   ├── lib.rs                  # Coreのmodule公開
 │   ├── main.rs                 # CLIの入口
-│   ├── progress.rs             # 進捗の監視・OSC 7501出力
+│   ├── progress.rs             # Job状態の監視・OSC 7501出力
 │   ├── rpc.rs                  # JSON-RPCの検証
 │   ├── startup.rs              # 標準DBの準備・常駐Coreの起動
 │   └── store.rs                # ORM・transaction・変更通知

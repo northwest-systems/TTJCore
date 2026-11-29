@@ -10,6 +10,28 @@ const RUN: &str = "run-ABC123-1";
 const WORKER: &str = "wkr-ABC123-1";
 const SESSION: &str = "ssn-ABC123-1";
 
+#[test]
+fn bundled_json_examples_match_the_document_schema() {
+    for (name, source) in [
+        (
+            "json-format",
+            include_str!("../skills/ttjcore/references/ttj-1.2.0/references/json-format.md"),
+        ),
+        (
+            "use-cases",
+            include_str!("../skills/ttjcore/references/ttj-1.2.0/references/use-cases.md"),
+        ),
+    ] {
+        let source = source.replace("\r\n", "\n");
+        for (index, block) in source.split("```json\n").skip(1).enumerate() {
+            let json = block.split("\n```").next().unwrap();
+            let value: Value = serde_json::from_str(json).unwrap();
+            Document::parse(&value)
+                .unwrap_or_else(|error| panic!("{name} example {}: {error:?}", index + 1));
+        }
+    }
+}
+
 async fn change(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
     p["actor"] = if method.starts_with("run.") || p.get("run").is_some() {
         json!([WORKER, SESSION])
@@ -43,7 +65,7 @@ async fn seed(db: &Store) {
         ),
         (
             "task.create",
-            json!({"parent":PROJECT,"record":{"id":TASK,"objective":"Deliver","criteria":["Verified"],"resume":"Check formal records","handoff":{"context":"Draft"}}}),
+            json!({"parent":PROJECT,"record":{"id":TASK,"title":"Deliver","criteria":["Verified"],"resume":"Check formal records","handoff":{"context":"Draft"}}}),
         ),
         ("ticket.create", ticket(TICKET, JOB)),
     ] {
@@ -529,8 +551,14 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
     let next_project = change(&db, "project.create", json!({"record":{"name":"Second"}}))
         .await
         .unwrap();
-    let task = change(&db,"task.create",json!({"parent":project["record"]["id"],"record":{"objective":"Deliver","criteria":["Checked"]}})).await.unwrap();
-    let next_task = change(&db,"task.create",json!({"parent":project["record"]["id"],"record":{"objective":"Next","criteria":["Checked"]}})).await.unwrap();
+    let task = change(&db,"task.create",json!({"parent":project["record"]["id"],"record":{"title":"Deliver","criteria":["Checked"]}})).await.unwrap();
+    let next_task = change(
+        &db,
+        "task.create",
+        json!({"parent":project["record"]["id"],"record":{"title":"Next","criteria":["Checked"]}}),
+    )
+    .await
+    .unwrap();
     let jobs: Vec<_> = (0..12)
         .map(|n| json!({"objective":format!("Job {n}"),"criteria":["Checked"]}))
         .collect();
@@ -618,14 +646,20 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
     )
     .await
     .unwrap();
-    let third = change(&db,"task.create",json!({"parent":project["record"]["id"],"record":{"objective":"Third","criteria":["Checked"]}})).await.unwrap();
+    let third = change(
+        &db,
+        "task.create",
+        json!({"parent":project["record"]["id"],"record":{"title":"Third","criteria":["Checked"]}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         ttjcore::document::sequence(third["record"]["id"].as_str().unwrap())
             .unwrap()
             .1,
         3
     );
-    assert!(change(&db,"task.create",json!({"parent":project["record"]["id"],"record":{"id":task_id,"objective":"Reuse","criteria":["Rejected"]}})).await.is_err());
+    assert!(change(&db,"task.create",json!({"parent":project["record"]["id"],"record":{"id":task_id,"title":"Reuse","criteria":["Rejected"]}})).await.is_err());
 }
 
 #[tokio::test]

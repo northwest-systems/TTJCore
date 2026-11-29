@@ -27,7 +27,7 @@ $session = Ttj session.create ($management + @{ record = @{ worker_id = $worker.
 $project = Ttj project.create ($management + @{ record = @{ name = "CLIサンプル" } })
 $task = Ttj task.create ($management + @{
     parent = $project.record.id
-    record = @{ objective = "Project名を変更して確認する"; criteria = @("変更後の名前を取得できる") }
+    record = @{ title = "Project名を変更して確認する"; criteria = @("変更後の名前を取得できる") }
 })
 $ticket = Ttj ticket.create ($management + @{ record = @{
     task_id = $task.record.id; worker_id = $worker.record.id; session_id = $session.record.id

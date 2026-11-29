@@ -182,9 +182,6 @@ pub struct Knowledge {
     #[serde(default = "active")]
     pub status: String,
     pub content: String,
-    pub basis: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub applies_to: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supersedes: Option<String>,
 }
@@ -192,8 +189,10 @@ pub struct Knowledge {
 #[serde(deny_unknown_fields)]
 pub struct Task {
     pub id: String,
-    pub objective: String,
+    pub title: String,
     pub criteria: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledges: Vec<String>,
     #[serde(default = "todo")]
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +240,8 @@ pub struct Ticket {
     pub worker_id: String,
     pub session_id: String,
     pub objective: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledges: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclusions: Vec<String>,
     #[serde(default = "todo")]
@@ -381,13 +382,6 @@ impl Knowledge {
     pub fn check(&self) -> Result<()> {
         non_empty("Knowledge.id", &self.id)?;
         non_empty("Knowledge.content", &self.content)?;
-        non_empty("Knowledge.basis", &self.basis)?;
-        texts("Knowledge.applies_to", &self.applies_to, false)?;
-        for target in &self.applies_to {
-            if !is_id_of("task", target) && !is_id_of("ticket", target) {
-                return Err(fail("Knowledge.applies_to must contain Task or Ticket IDs"));
-            }
-        }
         optional_text("Knowledge.supersedes", &self.supersedes)?;
         if !matches!(self.status.as_str(), "active" | "supersed") {
             return Err(fail("Knowledge status must be active or supersed"));
@@ -398,7 +392,8 @@ impl Knowledge {
 impl Task {
     pub fn check(&self) -> Result<()> {
         id_field("task", "Task.id", &self.id)?;
-        non_empty("objective", &self.objective)?;
+        non_empty("title", &self.title)?;
+        texts("Task.knowledges", &self.knowledges, false)?;
         texts("criteria", &self.criteria, true)?;
         status(&self.status)?;
         optional_datetime("deadline", &self.deadline)?;
@@ -471,6 +466,7 @@ impl Ticket {
         id_field("worker", "worker_id", &self.worker_id)?;
         id_field("session", "session_id", &self.session_id)?;
         non_empty("objective", &self.objective)?;
+        texts("Ticket.knowledges", &self.knowledges, false)?;
         texts("exclusions", &self.exclusions, false)?;
         status(&self.status)?;
         texts("depends", &self.depends, false)?;
@@ -723,6 +719,22 @@ impl Document {
                 unique(&task.id)?;
                 tasks.insert(task.id.as_str());
             }
+            for references in project
+                .tasks
+                .iter()
+                .map(|task| &task.knowledges)
+                .chain(self.tickets.iter().map(|ticket| &ticket.knowledges))
+            {
+                for id in references {
+                    if !project
+                        .knowledge
+                        .iter()
+                        .any(|knowledge| knowledge.id == *id)
+                    {
+                        return Err(rule("knowledges must reference Knowledge in this Project"));
+                    }
+                }
+            }
         }
         for ticket in &self.tickets {
             ticket.check()?;
@@ -925,7 +937,7 @@ mod tests {
             "sessions": [{"id": "ssn-2b3c4d5e-1", "worker_id": "wkr-7c8d9e0f-1",
                 "started": "2026-01-01T01:00:00Z"}],
             "project": {"id": "pj-a1b2c3d4-1", "name": "勉強会の運営", "tasks": [{
-                "id": "tsk-e5f6a7b8-1", "objective": "勉強会の案内を用意する",
+                "id": "tsk-e5f6a7b8-1", "title": "勉強会の案内を用意する",
                 "criteria": ["日時・会場・申込方法が正しい案内文が確定している"],
                 "handoff": {"current_ticket_id": "tkt-c9d0e1f2-1", "notes": ["draft"]}}]},
             "tickets": [{
