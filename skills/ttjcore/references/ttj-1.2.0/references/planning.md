@@ -2,7 +2,7 @@
 
 Task・Ticket・Job の作成、範囲や依存を決めるときに読む。
 
-- Project は長寿命の管理領域であり、リポジトリに限定しない。Project と Worker は意味の分かる name を持つ。セッション情報は利用環境が管理する。
+- Project は長寿命の管理領域であり、リポジトリに限定しない。Project と Worker は意味の分かる name を持つ。
 - Task は必須の `title` と1件以上の `criteria` を持つ。criteria は確認対象と合格状態を示し、同じ証拠から判定者によらず合否を出せるように書く。期限の指定がある場合だけ Task に deadline を記録する。
 - Ticket は単一 Task に所属し、単一 Worker を担当に固定する。Job ごとの個別担当や Ticket 独自の criteria は設けない。
 - Ticket・Job の objective に達成したいことを書く。Ticket にだけ対象外の exclusions を記録し、実行時にも守る。手順が不足する Job にだけ instructions を補う。

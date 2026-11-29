@@ -6,7 +6,7 @@
 - 判定は Job.result、指摘や証拠は artifacts に記録する。changes_requested でも、結果受領の criteria を満たせばその Job は completed にできる。
 - 元の計画に含まれる修正・検証は未完了 Job で続ける。範囲外の作業や別 Worker の独立作業が必要な場合だけ、同じ Task の別 Ticket を使い、refs で関連づける。
 - 次の確認点や作業位置は通常の Handoff の context・notes に残す。PR 番号や指摘対応表のために新しい構造化フィールドを増やさない。
-- 再確認も通常の作業として扱う。セッションの扱いは利用環境の原則に従い、TTJ から新しいセッションや Ticket を強制しない。
+- 再確認も通常の作業として扱い、既存の計画内で継続できる場合は同じ Ticket を使う。
 
 ### 通常の Ticket・Job を使った記録例
 
