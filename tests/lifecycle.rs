@@ -81,7 +81,7 @@ async fn finish(db: &Store, id: &str) {
 }
 
 #[tokio::test]
-async fn prepared_runs_and_one_appended_job_preserve_existing_order() {
+async fn prepared_runs_and_one_append_operation_preserve_existing_order() {
     let db = database().await;
     seed(&db, &[J]).await;
     let first = start(&db, J, R).await.unwrap();
@@ -91,18 +91,33 @@ async fn prepared_runs_and_one_appended_job_preserve_existing_order() {
         "operation":"append-plan",
         "parent":A,
         "revision":ticket["revision"],
-        "record":{"id":K,"title":"Check final evidence","criteria":["Evidence verified"]},
-        "display":{"icon":"test"}
+        "jobs":[
+            {"id":K,"title":"Check final evidence","criteria":["Evidence verified"],"display":{"icon":"test"}},
+            {"id":"job-common-3","title":"Save evidence","criteria":["Evidence saved"],"run":true}
+        ]
     });
+    for jobs in [
+        json!([]),
+        json!([request["jobs"][0].clone(), {"title":"Invalid","criteria":[]}]),
+    ] {
+        let mut invalid = request.clone();
+        invalid["jobs"] = jobs;
+        assert!(db.call("job.create", invalid).await.is_err());
+        assert_eq!(get(&db, "ticket", A).await, ticket);
+    }
     let appended = db.call("job.create", request.clone()).await.unwrap();
     let result = &appended["value"];
-    assert_eq!(result["record"]["status"], "todo");
-    assert_eq!(result["display"]["icon"], "test");
+    assert_eq!(result.as_array().unwrap().len(), 2);
+    assert_eq!(result[0]["record"]["status"], "todo");
+    assert_eq!(result[0]["display"]["icon"], "test");
+    assert_eq!(result[1]["record"]["status"], "todo");
+    assert_eq!(result[1]["record"]["run"], true);
     assert_eq!(appended, db.call("job.create", request).await.unwrap());
     let ticket = get(&db, "ticket", A).await;
     assert_eq!(ticket["record"]["appended"], true);
     assert_eq!(ticket["record"]["jobs"][0]["id"], J);
     assert_eq!(ticket["record"]["jobs"][1]["id"], K);
+    assert_eq!(ticket["record"]["jobs"][2]["id"], "job-common-3");
     assert_eq!(
         ticket["record"]["jobs"][0]["runs"][0]["id"],
         first["run"]["record"]["id"]
@@ -111,9 +126,9 @@ async fn prepared_runs_and_one_appended_job_preserve_existing_order() {
         admin(
             &db,
             "job.create",
-            json!({"parent":A,"revision":ticket["revision"],"record":{
+            json!({"parent":A,"revision":ticket["revision"],"jobs":[{
                 "title":"Another Job","criteria":["Verified"]
-            }})
+            }]})
         )
         .await
         .is_err()

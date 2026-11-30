@@ -11,7 +11,7 @@
 
 SQLiteを標準とし、SeaORMを介して任意のPostgreSQLへ切り替えられます。変更・履歴・再送結果を同じtransactionで保存します。CoreはTCPポートを開かず、Windowsではnamed pipe、Linux・macOSではUnix domain socketを使用します。
 
-Taskは単一のproject内に置き、Ticketはルートtickets配列からtask_idでTaskを参照します。Ticket の担当は Worker です。Ticket と当初の Job を一括作成し、未終了 Ticket には `job.create` で末尾に1件だけ追加できます。Run を使う Job は作成時に `run: true` を指定します。終了したTaskは`task.purge`で配下を一括物理削除し、要約履歴とProjectのKnowledgeを残せます。既存の`delete`操作は履歴・依存参照を残す論理削除です。
+Taskは単一のproject内に置き、Ticketはルートtickets配列からtask_idでTaskを参照します。Ticket の担当は Worker です。Ticket と当初の Job を一括作成し、未終了 Ticket には `job.create` で1回に限り、複数の Job をまとめて末尾に追加できます。Run を使う Job は作成時に `run: true` を指定します。終了したTaskは`task.purge`で配下を一括物理削除し、要約履歴とProjectのKnowledgeを残せます。既存の`delete`操作は履歴・依存参照を残す論理削除です。
 
 ## クイックスタート
 

@@ -678,7 +678,7 @@ pub fn discover() -> Value {
         }
     }
     methods.extend([
-        json!({"name":"job.create","mutates":true,"required":["actor","parent","revision","record"],"optional":["display","operation"],"description":"Append one Job to a non-terminal Ticket once"}),
+        json!({"name":"job.create","mutates":true,"required":["actor","parent","revision","jobs"],"optional":["operation"],"description":"Append one or more ordered Jobs atomically to a non-terminal Ticket; one append operation per Ticket"}),
         json!({"name":"job.accept_evidence","mutates":true,"required":["actor","id","revision","evidence_run","run_revision","evidence","status"]}),
         json!({"name":"document.export","mutates":false,"required":[],"optional":["project","tickets"]}),
         json!({"name":"document.import","mutates":true,"required":["actor","documents"]}),
@@ -702,7 +702,7 @@ pub fn discover() -> Value {
             "task":{"required":["title","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status","knowledges"]},
             "worker":{"required":["name"]},
             "ticket":{"required":["task_id","worker_id","title","jobs"],"optional":["exclusions","depends","refs","knowledges","artifacts","resume","status"],
-                "jobs":"At least one complete Job object on creation; existing IDs and order are fixed","appended":"Set after the one permitted Job append"},
+                "jobs":"At least one complete Job object on creation; existing IDs and order are fixed","appended":"Set by the one permitted append operation"},
             "job":{"required":["title","criteria"],"optional":["instructions","status","run"]},
             "knowledge":{"required":["content"],"parent":"Project ID in params.parent","optional":["supersedes"]}
         },

@@ -681,7 +681,7 @@ impl Engine {
         }
         Ok(())
     }
-    fn append_job(&mut self, p: &Value) -> Result<Value> {
+    fn append_jobs(&mut self, p: &Value) -> Result<Value> {
         let mut ticket = self.get(&text(p, "parent")?)?;
         if ticket.kind != "ticket" {
             return Err(rule("Job requires a Ticket parent"));
@@ -696,22 +696,24 @@ impl Engine {
             ));
         }
         if ticket.body["appended"] == true {
-            return Err(rule("This Ticket has already appended a Job"));
+            return Err(rule("This Ticket has already used its append operation"));
         }
-        let mut job = p["record"]
-            .as_object()
-            .cloned()
-            .ok_or_else(|| invalid("record must be a Job object"))?;
-        if let Some(display) = p.get("display") {
-            job.insert("display".into(), display.clone());
+        let jobs = self.prepare_jobs(&p["jobs"], &mut BTreeSet::new())?;
+        if jobs.is_empty() {
+            return Err(invalid("Appending requires at least one Job"));
         }
-        let jobs = self.prepare_jobs(&json!([job]), &mut BTreeSet::new())?;
-        let job_id = text(&jobs[0].0, "id")?;
-        self.insert_jobs(&ticket.id, self.jobs(&ticket)?.len(), jobs)?;
+        let offset = self.jobs(&ticket)?.len();
+        self.insert_jobs(&ticket.id, offset, jobs)?;
+        let job_views: Vec<_> = self
+            .jobs(&ticket)?
+            .into_iter()
+            .skip(offset)
+            .map(|job| self.record_view(&job))
+            .collect();
         ticket.body["appended"] = json!(true);
         self.save(ticket, "record.updated")?;
         self.reconcile()?;
-        Ok(self.record_view(&self.get(&job_id)?))
+        Ok(json!(job_views))
     }
     fn check_worker(&self, body: &Value) -> Result<()> {
         if self.get(&text(body, "worker_id")?)?.kind != "worker" {
@@ -1886,7 +1888,7 @@ impl Engine {
                 self.authorize_management(p)?;
                 self.import(p)
             }
-            "job.create" => self.append_job(p),
+            "job.create" => self.append_jobs(p),
             "job.accept_evidence" => self.accept_evidence(p),
             "task.purge" => self.purge_task(p),
             "status.set" => self.set_status(p),

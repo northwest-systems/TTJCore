@@ -70,7 +70,7 @@ Project → Task → Ticket → Job の階層を持ち、Run は Job、Knowledge
 
 当初の Job は `ticket.create` の `record.jobs` に実行順で1件以上指定します。Run を使う Job は作成時に `run: true` を指定します。各 Job の `runs` には実際に開始した Run を格納します。状態更新は Run の有無にかかわらず利用できます。
 
-`job.create` は未終了 Ticket の末尾へ1件だけ追加します。`parent` に Ticket ID、`revision` に Ticket の revision、`record` に Job 定義を指定します。Ticket の `appended` が `true` になると、その Ticket での追加は終了です。
+`job.create` は未終了 Ticket の末尾へ1件以上の Job を1回の操作で追加します。`parent` に Ticket ID、`revision` に Ticket の revision、`jobs` に Job 定義を実行順で指定します。表示設定は各 Job の `display` に指定できます。成功時は追加した Job の wrapper 配列を同じ順序で返し、Ticket の `appended` を `true` にします。
 
 | field | 型・扱い |
 |---|---|

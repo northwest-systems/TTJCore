@@ -110,7 +110,7 @@
 - [任意] `artifacts: array<string>`：成果物・証拠の参照一覧（空配列時は省略可）。
 - [必須] `cancel_reason: string`（条件付き必須）：Ticket を `status: "canceled"` にする場合は中止理由の記録を必須とする（非 `canceled` 時は省略可）。
 - [任意] `resume: string`：永続正本（`depends`・`Run.wait`・管理履歴）から再開・障害解除条件が一意に分からない場合に1文で記載する（揮発性 `handoff` への記載を理由に省略しない）。
-- [必須] `jobs: array<Job>`（正式作成時）：1件以上の `Job` 実体を実行順に格納する。既存文書の読み込みでは、空配列または省略も許容する。確定後は既存の順序を固定し、未終了 Ticket への末尾追加は1件に限る。
+- [必須] `jobs: array<Job>`（正式作成時）：1件以上の `Job` 実体を実行順に格納する。既存文書の読み込みでは、空配列または省略も許容する。確定後は既存の順序を固定する。未終了 Ticket への末尾追加は1回に限り、1件以上の Job をその操作でまとめて追加できる。
 - [任意] `appended: boolean`：確定後に Job を末尾追加したときに `true` とする。未追加時は省略でき、追加後の保存・移行では保持する。
 - [禁止] 旧 `assignee`、複数担当、確定後の `worker_id` 変更、Ticket 独自の `criteria`、旧 `Ticket.handoffs`、`Task` 内への `tickets` ネスト、および `Ticket.jobs` を ID 文字列配列にする実体分離。
 - [必須] Ticket と既定の Job の定義は正式作成時に一括確定する。
