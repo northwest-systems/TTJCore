@@ -7,7 +7,7 @@
 
 ## 概要
 
-[TTJ 1.1.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・Worker・SessionとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.0です。
+[TTJ 1.2.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・WorkerとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.0です。
 
 SQLiteを標準とし、SeaORMを介して任意のPostgreSQLへ切り替えられます。変更・履歴・再送結果を同じtransactionで保存します。CoreはTCPポートを開かず、Windowsではnamed pipe、Linux・macOSではUnix domain socketを使用します。
 
@@ -35,7 +35,7 @@ ttjcore call project.list
 
 - [PowerShell 7](docs/usage-powershell.md)
 - [Bash](docs/usage-bash.md)（JSON処理にjqを使用）
-- [進捗API・監視CLI・Orca通知](docs/progress-notifications.md)
+- [Jobの監視CLI・端末通知](docs/progress-notifications.md)
 
 ## フォルダ構造
 
@@ -51,34 +51,36 @@ TTJCore/                        # Rust製CLI・Core
 │   ├── app-icon-light.png      # ライト用の透過PNG
 │   ├── app-icon-white.png      # 単色・白の透過PNG
 │   └── app-icon.png            # ダーク用の透過PNG
-├── docs/                       # 操作例
+├── docs/                       # 規格全文・操作例
+│   ├── ttj-1.2.0/              # 規格本文・JSON参照形式・利用例の全文
 │   ├── usage-powershell.md     # PowerShell 7の操作例
 │   ├── usage-bash.md           # Bashの操作例
-│   └── progress-notifications.md # 進捗API・監視CLI・Orca通知
+│   └── progress-notifications.md # Jobの監視CLI・端末通知
 ├── skills/                     # LLM向け利用スキル
 │   └── ttjcore/                # Coreの利用スキル
 │       ├── references/         # 仕様の参照資料
-│       │   ├── ttj-1.1.0/      # オフラインのTTJ規格・skill
+│       │   ├── ttj-1.2.0/      # 用途別に読むTTJスキル
 │       │   │   ├── SKILL.md
 │       │   │   ├── LICENSE
-│       │   │   └── references/ # specification・json-format・use-cases
+│       │   │   └── references/ # 計画・状態・レビュー・文脈などの短い参照文書
 │       │   └── protocol.md     # CLI・JSON-RPC・eventの仕様
 │       └── SKILL.md            # LLM向けの操作手順
 ├── src/                        # Rustソース
-│   ├── document.rs             # TTJ 1.1.0の型・検証・ファイル分割
+│   ├── document.rs             # TTJ 1.2.0の型・検証・ファイル分割
 │   ├── engine.rs               # TTJの規則・CRUD・status変更
 │   ├── entity.rs               # SeaORMのtable定義
 │   ├── ipc.rs                  # ローカルIPC・stdio bridge
 │   ├── lib.rs                  # Coreのmodule公開
 │   ├── main.rs                 # CLIの入口
-│   ├── progress.rs             # 進捗の監視・OSC 7501出力
+│   ├── progress.rs             # Job状態の監視・OSC 7501出力
 │   ├── rpc.rs                  # JSON-RPCの検証
 │   ├── startup.rs              # 標準DBの準備・常駐Coreの起動
 │   └── store.rs                # ORM・transaction・変更通知
 ├── tests/                      # 自動テスト
 │   ├── contract.rs             # SQLite・PostgreSQLの動作契約
-│   ├── document.rs             # 1.1.0の入出力・連番・Session・待機循環
+│   ├── document.rs             # 1.2.0の入出力・連番・待機循環
 │   ├── ipc.rs                  # IPC経由の呼び出し
+│   ├── lifecycle.rs            # Worker認可・作業継続・文脈分離
 │   ├── purge.rs                # Task物理削除・要約履歴・容量回収
 │   └── startup.rs              # Coreの自動起動・停止
 ├── .gitignore                  # Gitの除外設定
@@ -111,7 +113,19 @@ ttjcore --home /path/to/profile call project.list
 ttjcore --home /path/to/profile stop
 ```
 
-任意のSQLite・PostgreSQLを使う場合は、Coreを起動する環境で`TTJCORE_DATABASE_URL`を設定します。SQLiteファイルの親ディレクトリ、PostgreSQLのDB・接続ユーザーは事前に用意してください。
+インストール先で管理する場合は、実行ファイルと同じディレクトリの `profiles/<name>` を `--profile <name>` で選べます。名前には小文字の英数字・ハイフン・アンダースコアを使えます。設定と SQLite を書き込める、自分のアカウント用のインストール先を使ってください。
+
+```text
+ttjcore --profile work ensure
+ttjcore --profile work call project.list
+ttjcore --profile work stop
+```
+
+プロファイル内の `config.json` がある場合は、その設定を Core の起動時に使います。`{}` で標準の `core.sqlite` を使えます。`sqlite_file` でプロファイル内の別のファイル名を指定でき、`management_actors` には管理主体の文字列配列を指定できます。PostgreSQL を使う場合は `sqlite_file` の代わりに `database_url` を指定し、プロファイルごとに接続する DB を用意してください。
+
+Windows では、`config.json` を保存したプロファイルを `ttjcore --profile work autostart register` で現在のユーザーのログオン時に起動するよう登録できます。`ttjcore --profile work autostart unregister` でそのプロファイルの登録を解除します。今動いている Core を終了する操作は `ttjcore --profile work stop` です。実行ファイルやプロファイルを移動する場合は、移動前に登録を解除し、移動先で登録し直してください。
+
+`config.json` がない場合は、従来どおり Core を起動する環境で `TTJCORE_DATABASE_URL` と `TTJCORE_MANAGEMENT_ACTORS` を指定できます。SQLiteファイルの親ディレクトリ、PostgreSQLのDB・接続ユーザーは事前に用意してください。
 
 PowerShell 7:
 
@@ -127,7 +141,7 @@ export TTJCORE_DATABASE_URL='postgresql://<role>:<password>@<host>:<port>/<datab
 ttjcore ensure
 ```
 
-passwordはURL encodeし、認証・TLS設定に応じた接続optionを指定します。接続情報をGitへ保存しないでください。すでに起動中のCoreは設定変更で切り替わりません。同じprofileのCoreをstopしてからensureしてください。initはschema作成、serveはforeground起動として引き続き使用でき、serveはCtrl+Cでも停止できます。
+passwordはURL encodeし、認証・TLS設定に応じた接続optionを指定します。接続情報をGitへ保存しないでください。稼働中の設定と起動時の設定に違いがあれば `ensure` がエラーを返します。変更を反映するには、選択したプロファイルを `stop` してから `ensure` してください。`init` は schema 作成、`serve` は foreground 起動に使えます。`serve` は Ctrl+C でも停止できます。
 
 管理操作には、起動時に`TTJCORE_MANAGEMENT_ACTORS`へ許可主体のJSON配列（例：`["operator"]`）を設定し、requestに`mode:"management"`と対応actorを明示します。既定では管理主体を許可しません。実行由来の更新は固定Worker/Sessionと現行Runに結び付けます。詳細は[protocol](skills/ttjcore/references/protocol.md)を参照してください。
 
@@ -137,7 +151,7 @@ DB設定はensure・init・serveが使います。call・rpcと各UIは同じpro
 
 CLI・JSON-RPC・eventの仕様は[protocol](skills/ttjcore/references/protocol.md)、LLM向けの入口は[skills/ttjcore/SKILL.md](skills/ttjcore/SKILL.md)です。
 
-Skillには[TTJ 1.1.0規格本文](skills/ttjcore/references/ttj-1.1.0/references/specification.md)・[JSON参照形式](skills/ttjcore/references/ttj-1.1.0/references/json-format.md)とライセンスを固定版として同梱しています。`skills/ttjcore`を参照資料ごとコピーすれば、ネット接続なしでTTJの規則とCoreの操作を確認できます。
+[TTJ 1.2.0 規格本文](docs/ttj-1.2.0/specification.md)・[JSON 参照形式](docs/ttj-1.2.0/json-format.md)・[利用例](docs/ttj-1.2.0/usecases/README.md)の全文は docs に配置しています。スキル内には [短い入口と用途別の参照文書](skills/ttjcore/references/ttj-1.2.0/SKILL.md)、ライセンスを同梱します。`skills/ttjcore` を参照資料ごとコピーすれば、通常の作業規則と Core の操作を必要な話題だけオフラインで確認できます。
 
 ## テスト
 

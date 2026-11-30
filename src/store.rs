@@ -2,7 +2,7 @@ use crate::{
     PROTOCOL, Result, conflict,
     engine::{Engine, history_summary, strings, text, view},
     entity::{history, meta, operation, record},
-    invalid, rule,
+    invalid, rule, supported_protocol,
 };
 use sea_orm::{
     ActiveModelTrait,
@@ -22,6 +22,20 @@ pub struct Store {
 }
 impl Store {
     pub async fn connect(url: &str, initialize: bool) -> Result<Self> {
+        let actors = match std::env::var("TTJCORE_MANAGEMENT_ACTORS") {
+            Ok(value) => serde_json::from_str(&value)
+                .map_err(|_| invalid("TTJCORE_MANAGEMENT_ACTORS must be a JSON string array"))?,
+            Err(std::env::VarError::NotPresent) => vec![],
+            Err(_) => return Err(invalid("Invalid TTJCORE_MANAGEMENT_ACTORS")),
+        };
+        Self::connect_with_actors(url, initialize, actors).await
+    }
+
+    pub(crate) async fn connect_with_actors(
+        url: &str,
+        initialize: bool,
+        actors: Vec<String>,
+    ) -> Result<Self> {
         if !url.starts_with("sqlite:")
             && !url.starts_with("postgres://")
             && !url.starts_with("postgresql://")
@@ -55,16 +69,10 @@ impl Store {
             .one(&db)
             .await?
             .ok_or_else(|| rule("Initialize the database with ttjcore init"))?;
-        if protocol.protocol != PROTOCOL {
+        if supported_protocol(&protocol.protocol).is_none() {
             return Err(rule("Unsupported database protocol"));
         }
         let (changes, _) = tokio::sync::broadcast::channel(64);
-        let actors: Vec<String> = match std::env::var("TTJCORE_MANAGEMENT_ACTORS") {
-            Ok(value) => serde_json::from_str(&value)
-                .map_err(|_| invalid("TTJCORE_MANAGEMENT_ACTORS must be a JSON string array"))?,
-            Err(std::env::VarError::NotPresent) => vec![],
-            Err(_) => return Err(invalid("Invalid TTJCORE_MANAGEMENT_ACTORS")),
-        };
         Self {
             db,
             changes,
@@ -201,7 +209,7 @@ impl Store {
                     change
                         .row
                         .body
-                        .get("objective")
+                        .get("title")
                         .cloned()
                         .map(|name| (change.row.id.clone(), name))
                 })
@@ -214,10 +222,10 @@ impl Store {
                 let summarize = |value| {
                     let mut summary = history_summary(value);
                     summary["kind"] = json!(kinds.get(&event.target));
-                    if summary["record"].get("objective").is_none()
+                    if summary["record"].get("title").is_none()
                         && let Some(name) = names.get(&event.target)
                     {
-                        summary["record"]["objective"] = name.clone();
+                        summary["record"]["title"] = name.clone();
                     }
                     summary
                 };
@@ -416,12 +424,7 @@ fn is_mutation(method: &str) -> bool {
     }
     if matches!(
         method,
-        "status.set"
-            | "run.start"
-            | "run.finish"
-            | "run.wait"
-            | "run.progress"
-            | "job.accept_evidence"
+        "status.set" | "run.start" | "run.finish" | "run.wait" | "job.accept_evidence"
     ) {
         return true;
     }
@@ -430,7 +433,7 @@ fn is_mutation(method: &str) -> bool {
     };
     matches!(
         kind,
-        "project" | "task" | "ticket" | "job" | "knowledge" | "worker" | "session"
+        "project" | "task" | "ticket" | "job" | "knowledge" | "worker"
     ) && matches!(action, "create" | "update" | "delete")
 }
 fn read(
@@ -548,7 +551,7 @@ fn read(
         .ok_or_else(|| invalid("Unknown method"))?;
     if !matches!(
         kind,
-        "project" | "task" | "ticket" | "job" | "run" | "knowledge" | "worker" | "session"
+        "project" | "task" | "ticket" | "job" | "run" | "knowledge" | "worker"
     ) {
         return Err(crate::Error {
             code: -32601,
@@ -569,6 +572,33 @@ fn read(
         return Ok(engine.record_view(row));
     }
     if action == "list" {
+        if kind == "knowledge" && (p.get("task").is_some() || p.get("ticket").is_some()) {
+            if ["parent", "project", "include_deleted"]
+                .iter()
+                .any(|key| p.get(key).is_some())
+            {
+                return Err(invalid("Use a work scope or Project listing options"));
+            }
+            let items = match (p.get("task"), p.get("ticket")) {
+                (Some(_), None) => {
+                    let task = engine.get(&text(p, "task")?)?;
+                    if task.kind != "task" {
+                        return Err(invalid("task must identify a Task"));
+                    }
+                    engine.work_knowledge(&task, None)?
+                }
+                (None, Some(_)) => {
+                    let ticket = engine.get(&text(p, "ticket")?)?;
+                    if ticket.kind != "ticket" {
+                        return Err(invalid("ticket must identify a Ticket"));
+                    }
+                    let task = engine.get(&text(&ticket.body, "task_id")?)?;
+                    engine.work_knowledge(&task, Some(&ticket))?
+                }
+                _ => return Err(invalid("Specify only one of task or ticket")),
+            };
+            return Ok(json!({"items":items}));
+        }
         let parent = p.get("parent").map(|_| text(p, "parent")).transpose()?;
         let project = p.get("project").map(|_| text(p, "project")).transpose()?;
         let mut list = vec![];
@@ -624,11 +654,15 @@ pub fn discover() -> Value {
         "run",
         "knowledge",
         "worker",
-        "session",
     ] {
         for action in ["get", "list"] {
-            methods.push(json!({"name":format!("{kind}.{action}"),"mutates":false,
-                "required":if action=="get" {vec!["id"]} else {vec![]}}));
+            let mut method = json!({"name":format!("{kind}.{action}"),"mutates":false,
+                "required":if action=="get" {vec!["id"]} else {vec![]}});
+            if kind == "knowledge" && action == "list" {
+                method["optional"] =
+                    json!(["task", "ticket", "parent", "project", "include_deleted"]);
+            }
+            methods.push(method);
         }
         if kind != "run" {
             for action in ["create", "update", "delete"] {
@@ -647,8 +681,7 @@ pub fn discover() -> Value {
         json!({"name":"document.export","mutates":false,"required":[],"optional":["project","tickets"]}),
         json!({"name":"document.import","mutates":true,"required":["actor","reason","documents"]}),
         json!({"name":"run.wait","mutates":true,"required":["actor","reason","id","revision","wait"]}),
-        json!({"name":"run.progress","mutates":true,"required":["actor","reason","id","revision"],"optional":["percent","message"],"description":"Report current Run telemetry; percent or message is required, null clears a field"}),
-        json!({"name":"ticket.snapshot","mutates":false,"required":["id"],"description":"Read the parent Task, current Job and latest Run with progress and cursor atomically"}),
+        json!({"name":"ticket.snapshot","mutates":false,"required":["id"],"description":"Read by Ticket or Job ID with parent Task, latest Run, scoped context (array of strings), and cursor atomically"}),
         json!({"name":"task.purge","mutates":true,"required":["actor","id","revision"],
             "description":"Physically remove a terminal Task and all descendants; retain summary history and Knowledge; reject external Ticket references"}),
         json!({"name":"core.stop","mutates":false,"required":[],"transport":"IPC service control"}),
@@ -664,33 +697,34 @@ pub fn discover() -> Value {
     json!({"methods":methods,
         "record_fields":{
             "project":{"required":["name"]},
-            "task":{"required":["objective","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoff","status"]},
+            "task":{"required":["title","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status","knowledges"]},
             "worker":{"required":["name"]},
-            "session":{"required":["worker_id"],"optional":["started","ended"]},
-            "ticket":{"required":["task_id","worker_id","session_id","objective"],"optional":["jobs","exclusions","depends","refs","artifacts","resume","status"],
+            "ticket":{"required":["task_id","worker_id","title"],"optional":["jobs","exclusions","depends","refs","knowledges","artifacts","resume","status"],
                 "jobs":"Array of complete Job objects; IDs and order are fixed atomically"},
-            "job":{"required":["objective","criteria"],"optional":["instructions","status"]},
-            "knowledge":{"required":["content","basis"],"parent":"Project ID in params.parent","optional":["supersedes"]}
+            "job":{"required":["title","criteria"],"optional":["instructions","status"]},
+            "knowledge":{"required":["content"],"parent":"Project ID in params.parent","optional":["supersedes"]}
         },
         "field_types":{
+            "title":"Non-empty string",
             "criteria":"Non-empty array of non-empty strings",
-            "actor":"Management actor identifiers, or [worker_id, session_id] for Run execution",
+            "actor":"Management actor identifiers, or [worker_id] for Run execution",
             "depends":"Array of Ticket IDs",
-            "handoff":"Single volatile Task Handoff object",
+            "knowledges":"Knowledge IDs stored in the same Project; Ticket references alone supply work context",
+            "handoffs":"Volatile Task Handoff array; legacy handoff object remains readable",
             "deadline":"Timezone-qualified RFC 3339 datetime",
-            "id":"<pj|tsk|tkt|job|run|wkr|ssn>-<6 or 8 alphanumerics>-<positive increment without leading zeros>; generated when omitted. Knowledge IDs are separate.",
+            "id":"wkr-<9 alphanumerics>, or <pj|tsk|tkt|job|run>-<6 or 8 alphanumerics>-<positive increment>; generated when omitted. Legacy Worker IDs remain valid.",
             "revision":"Integer returned by the latest read"
         },
         "editable_fields":{
-            "project":["name"],"task":["objective","criteria","deadline","resume","handoff"],
-            "ticket":["depends","refs","artifacts","resume"],
-            "job":["result","artifacts","resume"],"knowledge":["status"],"worker":["name"],"session":["ended"]
+            "project":["name"],"task":["title","criteria","deadline","resume","handoffs","handoff","knowledges"],
+            "ticket":["depends","refs","artifacts","resume","knowledges"],
+            "job":["result","artifacts","resume"],"knowledge":["content","status"],"worker":["name"]
         },
         "display_metadata":{"storage":"Outside TTJ record; returned as wrapper.display",
             "fields":{"summary":"Short string for cards","icon":"User-defined icon key"},
             "write":"Optional display object on create/update; inline Job definitions may include display"},
         "mutation_options":{
-        "mode":"execution (default, requires current run) or management (requires an externally configured management principal)",
+        "mode":"execution (assigned Worker; Run is optional), or management (requires a configured principal)",
         "operation":"Caller-generated unique id for safe retries; generated when omitted",
         "revision":"Revision returned by the latest read; required for updates/deletes",
         "criteria_met":"Required true, with result evidence, for Task/Job completion",

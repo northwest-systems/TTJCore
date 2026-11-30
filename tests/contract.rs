@@ -5,7 +5,7 @@ async fn db() -> Store {
 }
 async fn change(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
     if method.starts_with("run.") || p.get("run").is_some() {
-        p["actor"] = json!(["wkr-abcdef-1", "ssn-abcdef-1"]);
+        p["actor"] = json!(["wkr-abcdef-1"]);
     } else {
         p["actor"] = json!(["owner"]);
         p["mode"] = json!("management");
@@ -26,13 +26,6 @@ async fn seed(db: &Store) {
     )
     .await
     .unwrap();
-    change(
-        db,
-        "session.create",
-        json!({"record":{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}}),
-    )
-    .await
-    .unwrap();
 
     change(
         db,
@@ -44,14 +37,14 @@ async fn seed(db: &Store) {
     change(
         db,
         "task.create",
-        json!({"parent":"pj-abcdef-1","record":{"id":"tsk-abcdef-1","objective":"Deliver","criteria":["Verified"]}}),
+        json!({"parent":"pj-abcdef-1","record":{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"]}}),
     )
     .await
     .unwrap();
 }
 async fn ticket(db: &Store, id: &str, jobs: &[&str], depends: &[&str]) -> Value {
-    change(db,"ticket.create",json!({"record":{"id":id,"worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","task_id":"tsk-abcdef-1","objective":id,"depends":depends,
- "jobs":jobs.iter().map(|id|json!({"id":id,"objective":id,"criteria":["Verified"]})).collect::<Vec<_>>()}})).await.unwrap()
+    change(db,"ticket.create",json!({"record":{"id":id,"worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-1","title":id,"depends":depends,
+ "jobs":jobs.iter().map(|id|json!({"id":id,"title":id,"criteria":["Verified"]})).collect::<Vec<_>>()}})).await.unwrap()
 }
 async fn state(
     db: &Store,
@@ -103,8 +96,8 @@ async fn complete(db: &Store, id: &str) {
 async fn atomic_create_replay_and_conflicts() {
     let db = db().await;
     seed(&db).await;
-    assert!(change(&db,"ticket.create",json!({"record":{"id":"tkt-abcdef-7","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","task_id":"tsk-abcdef-1","objective":"Bad","jobs":[
- {"id":"job-abcdef-7","objective":"First","criteria":["OK"]},{"id":"job-abcdef-8","objective":"Second","criteria":[]}]}})).await.is_err());
+    assert!(change(&db,"ticket.create",json!({"record":{"id":"tkt-abcdef-7","worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-1","title":"Bad","jobs":[
+ {"id":"job-abcdef-7","title":"First","criteria":["OK"]},{"id":"job-abcdef-8","title":"Second","criteria":[]}]}})).await.is_err());
     assert!(
         db.call("job.get", json!({"id":"job-abcdef-7"}))
             .await
@@ -149,6 +142,64 @@ async fn atomic_create_replay_and_conflicts() {
     );
 }
 #[tokio::test]
+async fn work_titles_are_required_on_create_and_returned_on_reads() {
+    let db = db().await;
+    seed(&db).await;
+    let task = json!({"parent":"pj-abcdef-1","record":{
+        "id":"tsk-abcdef-2","title":"Release plan","criteria":["Release verified"]
+    }});
+    let ticket = json!({"record":{
+        "id":"tkt-abcdef-1","task_id":"tsk-abcdef-2","worker_id":"wkr-abcdef-1",
+        "title":"Verify release","jobs":[{
+            "id":"job-abcdef-1","title":"Run checks","criteria":["Checks pass"]
+        }]
+    }});
+    for (method, params, path) in [
+        ("task.create", &task, "/record"),
+        ("ticket.create", &ticket, "/record"),
+        ("ticket.create", &ticket, "/record/jobs/0"),
+    ] {
+        for bad_field in [None, Some(("title", " \t")), Some(("objective", "Legacy"))] {
+            let mut invalid = params.clone();
+            let record = invalid.pointer_mut(path).unwrap().as_object_mut().unwrap();
+            record.remove("title");
+            if let Some((key, value)) = bad_field {
+                record.insert(key.into(), json!(value));
+            }
+            assert!(
+                change(&db, method, invalid).await.is_err(),
+                "{method} {path} {bad_field:?}"
+            );
+        }
+        if method == "task.create" {
+            change(&db, method, params.clone()).await.unwrap();
+        }
+    }
+    change(&db, "ticket.create", ticket).await.unwrap();
+    let snapshot = db
+        .call("ticket.snapshot", json!({"id":"tkt-abcdef-1"}))
+        .await
+        .unwrap();
+    let discovery = db.call("rpc.discover", json!({})).await.unwrap();
+    for (kind, id, title) in [
+        ("task", "tsk-abcdef-2", "Release plan"),
+        ("ticket", "tkt-abcdef-1", "Verify release"),
+        ("job", "job-abcdef-1", "Run checks"),
+    ] {
+        let record = &get(&db, kind, id).await["record"];
+        assert_eq!(record["title"], title);
+        assert!(record.get("objective").is_none());
+        assert_eq!(snapshot[kind]["record"]["title"], title);
+        assert!(
+            discovery["record_fields"][kind]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("title"))
+        );
+    }
+}
+
+#[tokio::test]
 async fn fixed_plan_dependencies_and_job_order() {
     let db = db().await;
     seed(&db).await;
@@ -156,7 +207,7 @@ async fn fixed_plan_dependencies_and_job_order() {
     ticket(&db, "tkt-abcdef-2", &["job-abcdef-3"], &["tkt-abcdef-1"]).await;
     let a = get(&db, "ticket", "tkt-abcdef-1").await;
     for patch in [
-        json!({"objective":"Changed"}),
+        json!({"title":"Changed"}),
         json!({"depends":["tkt-abcdef-2"]}),
     ] {
         assert!(
@@ -244,8 +295,8 @@ async fn run_results_and_completion_aggregation() {
         change(
             &db,
             "ticket.create",
-            json!({"record":{"id":"tkt-abcdef-6","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","task_id":"tsk-abcdef-1","objective":"Late",
- "jobs":[{"id":"job-abcdef-6","objective":"Late","criteria":["OK"]}]}})
+            json!({"record":{"id":"tkt-abcdef-6","worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-1","title":"Late",
+ "jobs":[{"id":"job-abcdef-6","title":"Late","criteria":["OK"]}]}})
         )
         .await
         .is_err()
@@ -356,7 +407,7 @@ async fn deletion_retains_dependencies_history_and_knowledge() {
     change(
         &db,
         "knowledge.create",
-        json!({"parent":"pj-abcdef-1","record":{"id":"k","content":"Decision","basis":"Verified"}}),
+        json!({"parent":"pj-abcdef-1","record":{"id":"k","content":"Decision"}}),
     )
     .await
     .unwrap();
@@ -426,21 +477,28 @@ async fn knowledge_replacement_preserves_old_content() {
     change(
         &db,
         "knowledge.create",
-        json!({"parent":"pj-abcdef-1","record":{"id":"old","content":"Old","basis":"Initial"}}),
+        json!({"parent":"pj-abcdef-1","record":{"id":"old","content":"Old"}}),
     )
     .await
     .unwrap();
-    change(&db,"knowledge.create",json!({"parent":"pj-abcdef-1","record":{"id":"new","content":"New","basis":"Correction","supersedes":"old"}})).await.unwrap();
+    change(
+        &db,
+        "knowledge.create",
+        json!({"parent":"pj-abcdef-1","record":{"id":"new","content":"New","supersedes":"old"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         get(&db, "knowledge", "old").await["record"]["status"],
         "supersed"
     );
     let r = get(&db, "knowledge", "new").await;
+    change(&db,"knowledge.update",json!({"id":"new","revision":r["revision"],"patch":{"content":"New corrected text. Reason: correction"}})).await.unwrap();
     assert!(
         change(
             &db,
             "knowledge.update",
-            json!({"id":"new","revision":r["revision"],"patch":{"content":"Overwrite"}})
+            json!({"id":"old","revision":get(&db,"knowledge","old").await["revision"],"patch":{"content":"Overwrite"}})
         )
         .await
         .is_err()
@@ -500,13 +558,7 @@ async fn postgres_contract() {
     )
     .await
     .unwrap();
-    change(
-        &db,
-        "session.create",
-        json!({"record":{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}}),
-    )
-    .await
-    .unwrap();
+
     let task = format!("tsk-{series}-1");
     let ticket_id = format!("tkt-{series}-1");
     let job = format!("job-{series}-1");
@@ -528,7 +580,7 @@ async fn postgres_contract() {
     .await
     .unwrap();
     let create = json!({"operation":format!("create-{task}"),"parent":id,"record":{
-        "id":task,"objective":"Verify PostgreSQL","criteria":["Contract verified"]}});
+        "id":task,"title":"Verify PostgreSQL","criteria":["Contract verified"]}});
     let created = change(&db, "task.create", create.clone()).await.unwrap();
     assert_eq!(created, change(&db, "task.create", create).await.unwrap());
     let invalid_job = format!("invalid-{job}");
@@ -537,20 +589,20 @@ async fn postgres_contract() {
             &db,
             "ticket.create",
             json!({"record":{
-        "id":format!("invalid-{ticket_id}"),"worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","task_id":task,"objective":"Invalid plan",
-        "jobs":[{"id":invalid_job,"objective":"Invalid","criteria":[]}]}})
+        "id":format!("invalid-{ticket_id}"),"worker_id":"wkr-abcdef-1","task_id":task,"title":"Invalid plan",
+        "jobs":[{"id":invalid_job,"title":"Invalid","criteria":[]}]}})
         )
         .await
         .is_err()
     );
     assert!(db.call("job.get", json!({"id":invalid_job})).await.is_err());
     change(&db,"ticket.create",json!({"record":{
-        "id":ticket_id,"worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","task_id":task,"objective":"Work","jobs":[{"id":job,"objective":"Verify","criteria":["Checked"]}]}})).await.unwrap();
+        "id":ticket_id,"worker_id":"wkr-abcdef-1","task_id":task,"title":"Work","jobs":[{"id":job,"title":"Verify","criteria":["Checked"]}]}})).await.unwrap();
     change(
         &db,
         "knowledge.create",
         json!({"parent":id,"record":{
-        "id":knowledge,"content":"Keep after Task deletion","basis":"Contract test"}}),
+        "id":knowledge,"content":"Keep after Task deletion"}}),
     )
     .await
     .unwrap();
@@ -620,7 +672,6 @@ async fn ticket_identity_is_fixed_and_only_one_run_is_open() {
     let row = get(&db, "ticket", "tkt-abcdef-1").await;
     for patch in [
         json!({"worker_id":"wkr-abcdef-2"}),
-        json!({"session_id":"ssn-abcdef-2"}),
         json!({"assignee":["operator"]}),
     ] {
         assert!(
@@ -634,7 +685,7 @@ async fn ticket_identity_is_fixed_and_only_one_run_is_open() {
         );
     }
     let run = get(&db, "run", "run-abcdef-1").await;
-    assert!(db.call("run.finish", json!({"id":run["record"]["id"],"revision":run["revision"],"actor":["wkr-abcdef-1","ssn-abcdef-2"],"reason":"Wrong session","result":"succeeded"})).await.is_err());
+    assert!(db.call("run.finish", json!({"id":run["record"]["id"],"revision":run["revision"],"actor":["wkr-abcdef-2"],"reason":"Wrong worker","result":"succeeded"})).await.is_err());
     finish(&db, "run-abcdef-1").await.unwrap();
     start(&db, "job-abcdef-1", "run-abcdef-2").await.unwrap();
     assert!(finish(&db, "run-abcdef-1").await.is_err());
@@ -688,13 +739,7 @@ async fn generated_ids_replay_and_display_metadata_stay_outside_ttj_records() {
     )
     .await
     .unwrap();
-    change(
-        &db,
-        "session.create",
-        json!({"record":{"id":"ssn-abcdef-1","worker_id":"wkr-abcdef-1"}}),
-    )
-    .await
-    .unwrap();
+
     let request = json!({"operation":"auto-project","record":{"name":"Automatic IDs"}});
     let project = auto(&db, "project.create", request.clone()).await.unwrap();
     assert_eq!(project, auto(&db, "project.create", request).await.unwrap());
@@ -703,15 +748,15 @@ async fn generated_ids_replay_and_display_metadata_stay_outside_ttj_records() {
         &db,
         "task.create",
         json!({"parent":project["record"]["id"],"record":{
-        "objective":"Deliver","criteria":["Verified"]}}),
+        "title":"Deliver","criteria":["Verified"]}}),
     )
     .await
     .unwrap();
     short_id(&task["record"]["id"], "tsk-");
     let request = json!({"operation":"auto-ticket","display":{"summary":"Compact card"},
-        "record":{"worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","task_id":task["record"]["id"],"objective":"Review","jobs":[
-        {"objective":"Prepare","criteria":["Ready"],"display":{"icon":"job"}},
-        {"objective":"GitHub review","criteria":["Approved"],"display":{"icon":"github"}}]}});
+        "record":{"worker_id":"wkr-abcdef-1","task_id":task["record"]["id"],"title":"Review","jobs":[
+        {"title":"Prepare","criteria":["Ready"],"display":{"icon":"job"}},
+        {"title":"GitHub review","criteria":["Approved"],"display":{"icon":"github"}}]}});
     let ticket = auto(&db, "ticket.create", request.clone()).await.unwrap();
     assert_eq!(ticket, auto(&db, "ticket.create", request).await.unwrap());
     short_id(&ticket["record"]["id"], "tkt-");
@@ -742,7 +787,7 @@ async fn generated_ids_replay_and_display_metadata_stay_outside_ttj_records() {
     let knowledge = auto(
         &db,
         "knowledge.create",
-        json!({"parent":project["record"]["id"],"record":{"content":"Short IDs","basis":"Contract test"}}),
+        json!({"parent":project["record"]["id"],"record":{"content":"Short IDs"}}),
     )
     .await
     .unwrap();
@@ -802,9 +847,9 @@ async fn snapshot_resolves_current_and_historical_dependencies_across_projects_a
     )
     .await
     .unwrap();
-    change(&db,"task.create",json!({"parent":"pj-abcdef-4","record":{"id":"tsk-abcdef-2","objective":"Approval","criteria":["Approved"]}})).await.unwrap();
-    change(&db,"ticket.create",json!({"record":{"id":"tkt-abcdef-4","worker_id":"wkr-abcdef-1","session_id":"ssn-abcdef-1","task_id":"tsk-abcdef-2","objective":"External approval","jobs":[
-        {"id":"job-abcdef-4","objective":"Approve","criteria":["Reviewed"]}]}})).await.unwrap();
+    change(&db,"task.create",json!({"parent":"pj-abcdef-4","record":{"id":"tsk-abcdef-2","title":"Approval","criteria":["Approved"]}})).await.unwrap();
+    change(&db,"ticket.create",json!({"record":{"id":"tkt-abcdef-4","worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-2","title":"External approval","jobs":[
+        {"id":"job-abcdef-4","title":"Approve","criteria":["Reviewed"]}]}})).await.unwrap();
     ticket(&db, "tkt-abcdef-8", &["job-abcdef-9"], &[]).await;
     ticket(&db, "tkt-abcdef-5", &["job-abcdef-5"], &["tkt-abcdef-4"]).await;
     let snapshot = db
@@ -813,7 +858,7 @@ async fn snapshot_resolves_current_and_historical_dependencies_across_projects_a
         .unwrap();
     let dependencies = snapshot["dependencies"].as_array().unwrap();
     assert_eq!(dependencies.len(), 1);
-    assert_eq!(dependencies[0]["record"]["objective"], "External approval");
+    assert_eq!(dependencies[0]["record"]["title"], "External approval");
     assert_eq!(dependencies[0]["deleted"], false);
     start(&db, "job-abcdef-4", "run-abcdef-4").await.unwrap();
     finish(&db, "run-abcdef-4").await.unwrap();
@@ -832,7 +877,7 @@ async fn snapshot_resolves_current_and_historical_dependencies_across_projects_a
         .unwrap();
     assert_eq!(snapshot["dependencies"][0]["deleted"], true);
     assert_eq!(
-        snapshot["dependencies"][0]["record"]["objective"],
+        snapshot["dependencies"][0]["record"]["title"],
         "External approval"
     );
     let row = get(&db, "ticket", "tkt-abcdef-5").await;

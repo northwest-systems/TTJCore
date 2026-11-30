@@ -3,7 +3,7 @@ name = "ttjcore"
 version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "TTJ 1.1.0 CLI and port-free JSON-RPC backend"
+description = "TTJ 1.2.0 CLI and port-free JSON-RPC backend"
 
 [dependencies]
 base64 = "0.22"
@@ -14,3 +14,8 @@ serde_json = "1"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 uuid = { version = "1", features = ["v4"] }
 interprocess = { version = "2.4", features = ["tokio"] }
+percent-encoding = "2"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Registry"] }

@@ -23,15 +23,12 @@ fn single_line(text: &str, limit: usize) -> String {
     output
 }
 
-fn encode(state: &str, title: &str, message: &str, percent: Option<u64>) -> String {
+fn encode(state: &str, title: &str, message: &str) -> String {
     let mut report = format!(
         "\x1b]7501;state={state}:app=ttjcore:title={}:msg={}",
         STANDARD.encode(single_line(title, 192)),
         STANDARD.encode(single_line(message, 2048))
     );
-    if let Some(percent) = percent {
-        report.push_str(&format!(":progress={percent}"));
-    }
     report.push_str("\x1b\\");
     report
 }
@@ -61,22 +58,14 @@ pub fn osc_report(snapshot: &Value) -> String {
     let state = match label {
         "completed" => "done",
         "waiting" => "working",
-        "doing" if run["active"] == true => "working",
+        "doing" => "working",
         _ => "idle",
     };
-    let title = job["objective"]
+    let title = job["title"]
         .as_str()
-        .or_else(|| ticket["objective"].as_str())
+        .or_else(|| ticket["title"].as_str())
         .unwrap_or("TTJCore");
-    let detail = run["progress"]["message"].as_str().unwrap_or(title);
-    let percent = if state == "working" && run["active"] == true {
-        run["progress"]["percent"]
-            .as_u64()
-            .filter(|percent| *percent <= 100)
-    } else {
-        None
-    };
-    encode(state, title, &format!("{label}: {detail}"), percent)
+    encode(state, title, &format!("{label}: {title}"))
 }
 
 async fn call(home: &Path, method: &str, params: Value) -> io::Result<Value> {
@@ -128,7 +117,7 @@ async fn watch_loop(home: &Path, ticket: &str, osc: bool) -> io::Result<()> {
                 result = call(home, "events.wait", params) => result?,
                 result = tokio::signal::ctrl_c() => {
                     result?;
-                    if osc { output(&encode("idle", "TTJCore", "Monitoring stopped", None)).await?; }
+                    if osc { output(&encode("idle", "TTJCore", "Monitoring stopped")).await?; }
                     return Ok(());
                 }
             };
@@ -152,7 +141,7 @@ pub async fn watch(home: &Path, ticket: &str, osc: bool) -> io::Result<()> {
     if let Err(error) = &result
         && osc
     {
-        let _ = output(&encode("error", "TTJCore", &error.to_string(), None)).await;
+        let _ = output(&encode("error", "TTJCore", &error.to_string())).await;
     }
     result
 }
@@ -162,29 +151,33 @@ mod tests {
     use super::*;
 
     fn snapshot() -> Value {
-        json!({"task":{"record":{"status":"doing"}},"ticket":{"record":{"status":"doing","objective":"Ticket"}},
-            "job":{"record":{"status":"doing","objective":"日本語のJob"}},
+        json!({"task":{"record":{"status":"doing"}},"ticket":{"record":{"status":"doing","title":"Ticket"}},
+            "job":{"record":{"status":"doing","title":"日本語のJob"}},
             "run":{"active":true,"progress":{"percent":37,"message":"検証中"}}})
     }
 
     #[test]
-    fn percentages_do_not_complete_work_and_waits_do_not_invent_user_attention() {
+    fn job_status_drives_notifications_without_run_telemetry() {
         let mut value = snapshot();
         value["run"]["progress"]["percent"] = json!(100);
         let report = osc_report(&value);
-        assert!(report.contains("state=working") && report.contains("progress=100"));
-        assert!(report.contains(&format!("msg={}", STANDARD.encode("doing: 検証中"))));
+        assert!(report.contains("state=working") && !report.contains("progress="));
+        assert!(report.contains(&format!("msg={}", STANDARD.encode("doing: 日本語のJob"))));
+        value["run"] = Value::Null;
+        assert!(osc_report(&value).contains("state=working"));
         value["ticket"]["record"]["status"] = json!("waiting");
         assert!(osc_report(&value).contains("state=working"));
         assert!(!osc_report(&value).contains("kind="));
         value["ticket"]["record"]["status"] = json!("completed");
         assert!(osc_report(&value).contains("state=done"));
         assert!(!osc_report(&value).contains("progress="));
+        value["job"] = Value::Null;
+        assert!(osc_report(&value).contains(&format!("title={}", STANDARD.encode("Ticket"))));
     }
 
     #[test]
-    fn paused_stop_requested_and_closed_runs_do_not_claim_execution() {
-        for change in ["paused", "stopping", "closed"] {
+    fn paused_and_stop_requested_are_idle() {
+        for change in ["paused", "stopping"] {
             let mut value = snapshot();
             match change {
                 "paused" => value["task"]["record"]["status"] = json!("paused"),
@@ -200,7 +193,7 @@ mod tests {
     #[test]
     fn unicode_and_control_characters_are_encoded_within_protocol_limits() {
         let mut value = snapshot();
-        value["job"]["record"]["objective"] = json!("\x1b\n日本語".repeat(100));
+        value["job"]["record"]["title"] = json!("\x1b\n日本語".repeat(100));
         value["run"]["progress"]["message"] = json!("\x07\t検証中".repeat(1000));
         let report = osc_report(&value);
         assert!(report.len() <= 4096);
@@ -210,7 +203,7 @@ mod tests {
                 .split(':')
                 .find_map(|pair| pair.strip_prefix(&format!("{field}=")))
                 .unwrap();
-            let decoded = STANDARD.decode(encoded).unwrap();
+            let decoded = STANDARD.decode(encoded.trim_end_matches("\x1b\\")).unwrap();
             assert!(decoded.len() <= limit);
             let text = String::from_utf8(decoded).unwrap();
             assert!(

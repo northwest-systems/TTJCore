@@ -42,20 +42,17 @@ pub fn terminal(body: &Value) -> bool {
 }
 pub fn view(row: &record::Model) -> Value {
     let mut constraints = row.flags.clone();
-    let progress = constraints
+    constraints
         .as_object_mut()
-        .and_then(|flags| flags.remove("progress"));
-    let mut value = json!({"kind":row.kind,"record":row.body,"revision":row.revision,"deleted":row.deleted,
+        .map(|flags| flags.remove("progress"));
+    let value = json!({"kind":row.kind,"record":row.body,"revision":row.revision,"deleted":row.deleted,
         "started":row.started,"active":row.active,"constraints":constraints,
         "display":row.flags.get("display").cloned().unwrap_or(json!({}))});
-    if let Some(progress) = progress {
-        value["progress"] = progress;
-    }
     value
 }
 pub fn history_summary(value: Value) -> Value {
     let mut body = serde_json::Map::new();
-    for key in ["id", "name", "objective", "status", "started", "ended"] {
+    for key in ["id", "name", "title", "status", "started", "ended"] {
         if let Some(field) = value["record"].get(key) {
             body.insert(key.into(), field.clone());
         }
@@ -103,7 +100,7 @@ impl Engine {
         Ok(row)
     }
     pub fn project(&self, row: &record::Model) -> Result<String> {
-        if matches!(row.kind.as_str(), "worker" | "session") {
+        if row.kind == "worker" {
             return Ok(String::new());
         }
         let mut current = row.clone();
@@ -203,7 +200,7 @@ impl Engine {
     pub fn record_body(&self, row: &record::Model) -> Value {
         let mut body = row.body.clone();
         let collections: &[(&str, &str)] = match row.kind.as_str() {
-            "project" => &[("knowledge", "knowledge"), ("tasks", "task")],
+            "project" => &[("knowledges", "knowledge"), ("tasks", "task")],
             "ticket" => &[("jobs", "job")],
             "job" => &[("runs", "run")],
             _ => &[],
@@ -223,26 +220,138 @@ impl Engine {
     pub fn record_view(&self, row: &record::Model) -> Value {
         let mut value = view(row);
         value["record"] = self.record_body(row);
+        if row.kind == "task" && row.body["handoff"].is_object() {
+            value["record"]["handoffs"] = json!(Self::handoffs(&row.body).collect::<Vec<_>>());
+        }
         value
     }
+    fn handoffs(body: &Value) -> impl Iterator<Item = &Value> {
+        body["handoffs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(body.get("handoff").filter(|legacy| legacy.is_object()))
+    }
     pub fn ticket_snapshot(&self, p: &Value) -> Result<Value> {
-        let ticket = self.get(&text(p, "id")?)?;
-        if ticket.kind != "ticket" {
-            return Err(invalid("id must identify a Ticket"));
-        }
+        let target = self.get(&text(p, "id")?)?;
+        let job_scope = target.kind == "job";
+        let (ticket, job) = match target.kind.as_str() {
+            "ticket" => {
+                let job = self.current(&target)?;
+                (target, job)
+            }
+            "job" => (self.parent(&target)?, Some(target)),
+            _ => return Err(invalid("id must identify a Ticket or Job")),
+        };
         let task = self.parent(&ticket)?;
-        let job = self.current(&ticket)?;
         let run = job.as_ref().and_then(|job| {
             self.children(&job.id)
                 .into_iter()
                 .filter(|row| row.kind == "run" && !row.deleted)
                 .max_by_key(|row| row.flags["order"].as_u64().unwrap_or(0))
         });
-        Ok(
-            json!({"project_id":self.project(&ticket)?,"task":self.record_view(&task),
+        let job_id = job
+            .as_ref()
+            .filter(|_| job_scope)
+            .map(|job| job.id.as_str());
+        let relevant = |handoff: &Value| {
+            let context_ticket = handoff["current_ticket_id"].as_str();
+            let context_job = handoff["current_job_id"].as_str();
+            let target = handoff["target_ticket_id"].as_str();
+            let recipient = handoff["received_by_ticket_id"].as_str();
+            if recipient.or(target) == Some(ticket.id.as_str()) {
+                return true;
+            }
+            let belongs_to_ticket = match context_ticket {
+                Some(id) => id == ticket.id,
+                None => context_job.is_some_and(|id| {
+                    self.rows.get(id).is_some_and(|row| {
+                        row.kind == "job"
+                            && !row.deleted
+                            && row.parent.as_deref() == Some(ticket.id.as_str())
+                    })
+                }),
+            };
+            belongs_to_ticket
+                && !matches!((job_id, context_job), (Some(job), Some(scope)) if job != scope)
+        };
+        let mut task_view = self.record_view(&task);
+        let task_record = task_view["record"].as_object_mut().unwrap();
+        task_record.remove("handoff");
+        task_record.remove("handoffs");
+
+        let mut context = self
+            .work_knowledge_rows(&task, Some(&ticket))?
+            .into_iter()
+            .map(|row| text(&row.body, "content"))
+            .collect::<Result<Vec<_>>>()?;
+        for handoff in Self::handoffs(&task.body).filter(|entry| relevant(entry)) {
+            let mut lines = Vec::new();
+            if let Some(body) = handoff["context"]
+                .as_str()
+                .filter(|body| !body.trim().is_empty())
+            {
+                lines.push(body.to_owned());
+            }
+            if let Some(position) = handoff["stop_position"]
+                .as_str()
+                .filter(|position| !position.trim().is_empty())
+            {
+                lines.push(format!("停止位置 {position}"));
+            }
+            for blocker in strings(handoff, "blockers", false)? {
+                lines.push(format!("ブロッカー {blocker}"));
+            }
+            lines.extend(strings(handoff, "notes", false)?);
+            if !lines.is_empty() {
+                context.push(lines.join("\n"));
+            }
+        }
+        Ok(json!({"project_id":self.project(&ticket)?,"task":task_view,
             "ticket":self.record_view(&ticket),"job":job.as_ref().map(|row|self.record_view(row)),
-            "run":run.as_ref().map(|row|self.record_view(row))}),
-        )
+            "run":run.as_ref().map(|row|self.record_view(row)),
+            "context":context}))
+    }
+    pub fn work_knowledge(
+        &self,
+        task: &record::Model,
+        ticket: Option<&record::Model>,
+    ) -> Result<Vec<Value>> {
+        Ok(self
+            .work_knowledge_rows(task, ticket)?
+            .into_iter()
+            .map(view)
+            .collect())
+    }
+    fn work_knowledge_rows(
+        &self,
+        task: &record::Model,
+        ticket: Option<&record::Model>,
+    ) -> Result<Vec<&record::Model>> {
+        let project = self.project(task)?;
+        let references = strings(&ticket.unwrap_or(task).body, "knowledges", false)?;
+        Ok(self
+            .rows
+            .values()
+            .filter(|row| {
+                row.kind == "knowledge"
+                    && !row.deleted
+                    && row.parent.as_deref() == Some(project.as_str())
+                    && row.body["status"] == "active"
+            })
+            .filter(|row| references.contains(&row.id))
+            .collect())
+    }
+    fn validate_knowledge_refs(&self, body: &Value, project: &str) -> Result<()> {
+        for id in strings(body, "knowledges", false)? {
+            let knowledge = self.get(&id)?;
+            if knowledge.kind != "knowledge" || knowledge.parent.as_deref() != Some(project) {
+                return Err(rule(
+                    "knowledges must reference Knowledge in the same Project",
+                ));
+            }
+        }
+        Ok(())
     }
     fn children(&self, id: &str) -> Vec<record::Model> {
         self.rows
@@ -347,7 +456,18 @@ impl Engine {
         }
         if body.get("id").is_none() {
             let prefix = document::prefix(kind);
-            if let Some(prefix) = prefix {
+            if kind == "worker" {
+                loop {
+                    let id = format!("wkr-{}", id_series(random(), 9));
+                    if !self.rows.contains_key(&id)
+                        && !self.reserved_ids.contains(&id)
+                        && !reserved.contains(&id)
+                    {
+                        body["id"] = json!(id);
+                        break;
+                    }
+                }
+            } else if let Some(prefix) = prefix {
                 let all: Vec<_> = self
                     .rows
                     .keys()
@@ -358,18 +478,7 @@ impl Engine {
                 let head = all
                     .first()
                     .map(|id| id.rsplit_once('-').unwrap().0.to_owned())
-                    .unwrap_or_else(|| {
-                        let mut number = random();
-                        let mut series = String::new();
-                        for _ in 0..8 {
-                            series.push(
-                                b"0123456789abcdefghijklmnopqrstuvwxyz"[(number % 36) as usize]
-                                    as char,
-                            );
-                            number /= 36;
-                        }
-                        format!("{prefix}-{series}")
-                    });
+                    .unwrap_or_else(|| format!("{prefix}-{}", id_series(random(), 8)));
                 let previous = all
                     .iter()
                     .filter_map(|id| id.rsplit_once('-'))
@@ -394,7 +503,7 @@ impl Engine {
         }
         let id = text(body, "id")?;
         if document::prefix(kind).is_some() && !document::is_id_of(kind, &id) {
-            return Err(invalid("Invalid TTJ 1.1.0 ID for record kind"));
+            return Err(invalid("Invalid TTJ 1.2.0 ID for record kind"));
         }
         if self.rows.contains_key(&id) || self.reserved_ids.contains(&id) || !reserved.insert(id) {
             return Err(conflict());
@@ -419,29 +528,12 @@ impl Engine {
             .cloned()
             .ok_or_else(|| invalid("record is required"))?;
         let mut reserved = BTreeSet::new();
-        if kind == "ticket"
-            && let Some(jobs) = body.get("jobs").and_then(Value::as_array)
-        {
-            for job in jobs.iter().filter(|job| job.get("id").is_some()) {
-                if !reserved.insert(text(job, "id")?) {
-                    return Err(conflict());
-                }
-            }
-        }
         self.assign_id(kind, &mut body, &mut reserved)?;
         let display = Self::display(p.get("display"))?;
         let mut jobs = vec![];
-        let mut job_displays = vec![];
         let parent = match kind {
             "worker" => {
                 Self::allowed(&body, &["id", "name"])?;
-                None
-            }
-            "session" => {
-                Self::allowed(&body, &["id", "worker_id", "started", "ended"])?;
-                if self.get(&text(&body, "worker_id")?)?.kind != "worker" {
-                    return Err(rule("Session needs a Worker"));
-                }
                 None
             }
             "project" => {
@@ -458,17 +550,19 @@ impl Engine {
                         &body,
                         &[
                             "id",
-                            "objective",
+                            "title",
                             "criteria",
                             "deadline",
                             "resume",
                             "handoff",
+                            "handoffs",
                             "status",
+                            "knowledges",
                         ],
                     )?;
                     initial_status(&mut body)?;
                 } else {
-                    Self::allowed(&body, &["id", "content", "basis", "supersedes"])?;
+                    Self::allowed(&body, &["id", "content", "supersedes"])?;
                     if let Some(id) = body.get("supersedes") {
                         let mut old = self.get(
                             id.as_str()
@@ -496,9 +590,9 @@ impl Engine {
                         "id",
                         "task_id",
                         "worker_id",
-                        "session_id",
-                        "objective",
+                        "title",
                         "exclusions",
+                        "knowledges",
                         "jobs",
                         "depends",
                         "refs",
@@ -511,29 +605,12 @@ impl Engine {
                 if parent.kind != "task" || terminal(&parent.body) {
                     return Err(rule("Ticket needs a non-terminal Task"));
                 }
-                self.check_session(&body)?;
+                self.check_worker(&body)?;
                 jobs = match body.get("jobs") {
                     None => vec![],
-                    Some(value) => value
-                        .as_array()
-                        .cloned()
-                        .ok_or_else(|| invalid("jobs must be an array of Job objects"))?,
+                    Some(value) => self.prepare_jobs(value, &mut reserved)?,
                 };
-                for job in &mut jobs {
-                    if job.get("id").is_some() {
-                        reserved.remove(&text(job, "id")?);
-                    }
-                    self.assign_id("job", job, &mut reserved)?;
-                    let display = job.as_object_mut().unwrap().remove("display");
-                    job_displays.push(Self::display(display.as_ref())?);
-                    Self::allowed(
-                        job,
-                        &["id", "objective", "criteria", "instructions", "status"],
-                    )?;
-                    initial_status(job)?;
-                    Self::validate("job", job)?;
-                }
-                body["jobs"] = json!(jobs);
+                body["jobs"] = json!(jobs.iter().map(|(job, _)| job).collect::<Vec<_>>());
                 initial_status(&mut body)?;
                 Some(parent.id)
             }
@@ -544,47 +621,68 @@ impl Engine {
             body.as_object_mut().unwrap().remove("jobs");
         }
         let id = self.insert(kind, parent, body, display)?;
-        for (order, (job, display)) in jobs.into_iter().zip(job_displays).enumerate() {
-            let job_id = self.insert("job", Some(id.clone()), job, display)?;
-            let mut row = self.get(&job_id)?;
-            row.flags["order"] = json!(order);
-            self.save(row, "record.updated")?;
+        if matches!(kind, "task" | "ticket") {
+            let row = self.get(&id)?;
+            self.validate_knowledge_refs(&row.body, &self.project(&row)?)?;
         }
+        self.insert_jobs(&id, 0, jobs)?;
         self.check_cycles()?;
         self.reconcile()?;
         Ok(self.record_view(&self.get(&id)?))
     }
-    fn check_session(&self, body: &Value) -> Result<()> {
-        let worker = self.get(&text(body, "worker_id")?)?;
-        let session = self.get(&text(body, "session_id")?)?;
-        if worker.kind != "worker"
-            || session.kind != "session"
-            || session.body["worker_id"] != worker.id
-        {
-            return Err(rule("Ticket requires a Session belonging to its Worker"));
+    fn prepare_jobs(
+        &self,
+        value: &Value,
+        reserved: &mut BTreeSet<String>,
+    ) -> Result<Vec<(Value, Value)>> {
+        let jobs = value
+            .as_array()
+            .cloned()
+            .ok_or_else(|| invalid("jobs must be an array of Job objects"))?;
+        for job in jobs.iter().filter(|job| job.get("id").is_some()) {
+            if !reserved.insert(text(job, "id")?) {
+                return Err(conflict());
+            }
+        }
+        jobs.into_iter()
+            .map(|mut job| {
+                if job.get("id").is_some() {
+                    reserved.remove(&text(&job, "id")?);
+                }
+                self.assign_id("job", &mut job, reserved)?;
+                let display = job.as_object_mut().unwrap().remove("display");
+                Self::allowed(&job, &["id", "title", "criteria", "instructions", "status"])?;
+                initial_status(&mut job)?;
+                Self::validate("job", &job)?;
+                Ok((job, Self::display(display.as_ref())?))
+            })
+            .collect()
+    }
+    fn insert_jobs(
+        &mut self,
+        ticket_id: &str,
+        offset: usize,
+        jobs: Vec<(Value, Value)>,
+    ) -> Result<()> {
+        for (order, (job, display)) in jobs.into_iter().enumerate() {
+            let job_id = self.insert("job", Some(ticket_id.to_owned()), job, display)?;
+            let mut row = self.get(&job_id)?;
+            row.flags["order"] = json!(offset + order);
+            self.save(row, "record.updated")?;
+        }
+        Ok(())
+    }
+    fn check_worker(&self, body: &Value) -> Result<()> {
+        if self.get(&text(body, "worker_id")?)?.kind != "worker" {
+            return Err(rule("Ticket requires a Worker"));
         }
         Ok(())
     }
     fn authorize(&self, ticket: &record::Model) -> Result<()> {
-        let expected = vec![
-            text(&ticket.body, "worker_id")?,
-            text(&ticket.body, "session_id")?,
-        ];
-        if self.actor != expected {
-            return Err(rule(
-                "Execution requires the Ticket's worker_id and session_id as actor",
-            ));
+        if self.actor != vec![text(&ticket.body, "worker_id")?] {
+            return Err(rule("Execution requires the Ticket's worker_id as actor"));
         }
-        self.check_session(&ticket.body)?;
-        if self
-            .get(&text(&ticket.body, "session_id")?)?
-            .body
-            .get("ended")
-            .is_some_and(|value| !value.is_null())
-        {
-            return Err(rule("The Ticket Session has ended"));
-        }
-        Ok(())
+        self.check_worker(&ticket.body)
     }
     fn authorize_management(&self, p: &Value) -> Result<()> {
         if p["mode"] != "management"
@@ -601,11 +699,17 @@ impl Engine {
     fn authorize_change(&self, p: &Value, target: &record::Model) -> Result<()> {
         match p.get("mode").and_then(Value::as_str) {
             Some("management") => self.authorize_management(p),
-            None | Some("execution") => self.authorize_run(
-                p.get("run")
-                    .ok_or_else(|| rule("Execution changes require a current Run ID"))?,
-                target,
-            ),
+            None | Some("execution") => {
+                if let Some(run) = p.get("run") {
+                    return self.authorize_run(run, target);
+                }
+                let ticket = match target.kind.as_str() {
+                    "ticket" => target.clone(),
+                    "job" => self.parent(target)?,
+                    _ => return Err(rule("Work changes require a Ticket or Job, or management")),
+                };
+                self.authorize(&ticket)
+            }
             _ => Err(invalid("mode must be execution or management")),
         }
     }
@@ -617,32 +721,40 @@ impl Engine {
         let patch = p.get("patch").ok_or_else(|| invalid("patch is required"))?;
         let allowed: &[&str] = match kind {
             "project" => &["name"],
-            "task" => &["objective", "criteria", "deadline", "resume", "handoff"],
-            "ticket" => &["depends", "refs", "artifacts", "resume"],
+            "task" => &[
+                "title",
+                "criteria",
+                "deadline",
+                "resume",
+                "handoff",
+                "handoffs",
+                "knowledges",
+            ],
+            "ticket" => &["depends", "refs", "artifacts", "resume", "knowledges"],
             "job" => &["result", "artifacts", "resume"],
             "worker" => &["name"],
-            "session" => &["ended"],
-            "knowledge" => &["status"],
+            "knowledge" => &["content", "status"],
             _ => return Err(rule("Runs are updated through run.finish")),
         };
         Self::allowed(patch, allowed)?;
-        if kind == "session" {
-            self.authorize_management(p)?;
-            if row.body["ended"].is_string()
-                && patch
-                    .get("ended")
-                    .is_some_and(|ended| *ended != row.body["ended"])
-            {
-                return Err(rule(
-                    "An ended Session cannot be reopened or have its end changed",
-                ));
-            }
-        }
         if terminal(&row.body) {
             return Err(rule("Terminal records cannot be changed"));
         }
         if kind == "ticket" && patch.get("depends").is_some() && row.started {
             return Err(rule("Dependencies cannot change after execution starts"));
+        }
+        if kind == "task"
+            && row.started
+            && ["title", "criteria"].iter().any(|field| {
+                patch
+                    .get(field)
+                    .is_some_and(|value| *value != row.body[field])
+            })
+        {
+            return Err(rule("Task title and criteria are fixed after work starts"));
+        }
+        if kind == "knowledge" && row.body["status"] != "active" {
+            return Err(rule("Superseded Knowledge cannot be updated"));
         }
         if kind == "knowledge"
             && patch.get("status").is_some()
@@ -660,7 +772,7 @@ impl Engine {
             }
         }
         if (kind == "task"
-            && ["objective", "criteria", "deadline"]
+            && ["title", "criteria", "deadline", "handoffs", "knowledges"]
                 .iter()
                 .any(|field| patch.get(field).is_some()))
             || (kind == "ticket" && patch.get("depends").is_some())
@@ -682,6 +794,9 @@ impl Engine {
             }
         }
         Self::validate(kind, &row.body)?;
+        if matches!(kind, "task" | "ticket") && patch.get("knowledges").is_some() {
+            self.validate_knowledge_refs(&row.body, &self.project(&row)?)?;
+        }
         if kind == "task" && patch.get("handoff").is_some() && p["mode"] != "management" {
             let run = self.get(&text(p, "run")?)?;
             let job = self.parent(&run)?;
@@ -690,14 +805,13 @@ impl Engine {
                 ("current_ticket_id", json!(ticket.id)),
                 ("current_job_id", json!(job.id)),
                 ("worker_id", ticket.body["worker_id"].clone()),
-                ("session_id", ticket.body["session_id"].clone()),
             ] {
                 if row.body["handoff"]
                     .get(field)
                     .is_some_and(|value| !value.is_null() && *value != expected)
                 {
                     return Err(rule(
-                        "Execution Handoff must describe its authorized Ticket, current Job and fixed Worker/Session",
+                        "Execution Handoff must describe its authorized Ticket, current Job and fixed Worker",
                     ));
                 }
             }
@@ -738,12 +852,13 @@ impl Engine {
         if kind == "knowledge" && row.body["status"] == "active" {
             return Err(rule("Supersede Knowledge before deleting it"));
         }
-        if matches!(kind, "worker" | "session")
-            && self.rows.values().any(|other| {
-                other.body["worker_id"] == row.id || other.body["session_id"] == row.id
-            })
+        if kind == "worker"
+            && self
+                .rows
+                .values()
+                .any(|other| other.body["worker_id"] == row.id)
         {
-            return Err(rule("Worker/Session is still referenced"));
+            return Err(rule("Worker is still referenced"));
         }
         for mut target in targets {
             if target.deleted {
@@ -809,7 +924,7 @@ impl Engine {
             .filter_map(|target| {
                 target
                     .body
-                    .get("objective")
+                    .get("title")
                     .cloned()
                     .map(|name| (target.id.clone(), name))
             })
@@ -819,7 +934,7 @@ impl Engine {
             if target.kind == "run"
                 && let Some(name) = target.parent.as_ref().and_then(|id| names.get(id))
             {
-                before["record"]["objective"] = name.clone();
+                before["record"]["title"] = name.clone();
             }
             target.revision += 1;
             target.deleted = true;
@@ -896,6 +1011,17 @@ impl Engine {
         }
         match target.as_str() {
             "todo" | "doing" => {
+                if source == "todo" && target == "doing" && !row.started {
+                    match row.kind.as_str() {
+                        "job" => {
+                            self.startable(&row)?;
+                            self.mark_ticket_started(self.parent(&row)?)?;
+                        }
+                        "ticket" => self.mark_ticket_started(row.clone())?,
+                        _ => {}
+                    }
+                    row.started = true;
+                }
                 if (target == "todo") == row.started {
                     return Err(rule("Use doing for started work, todo for unstarted work"));
                 }
@@ -983,6 +1109,7 @@ impl Engine {
                             .filter(|r| r.kind == "ticket")
                             .collect();
                         row.body.as_object_mut().unwrap().remove("handoff");
+                        row.body.as_object_mut().unwrap().remove("handoffs");
                         if tickets.is_empty() || tickets.iter().any(|t| !terminal(&t.body)) {
                             return Err(rule("Task requires at least one Ticket, all terminal"));
                         }
@@ -1074,13 +1201,26 @@ impl Engine {
         }
         Ok(())
     }
+    fn mark_ticket_started(&mut self, mut ticket: record::Model) -> Result<()> {
+        ticket.started = true;
+        if ticket.body["status"] == "todo" {
+            ticket.body["status"] = json!("doing");
+        }
+        self.save(ticket.clone(), "status.changed")?;
+        let mut task = self.parent(&ticket)?;
+        task.started = true;
+        if task.body["status"] == "todo" {
+            task.body["status"] = json!("doing");
+        }
+        self.save(task, "status.changed")
+    }
     pub fn start_run(&mut self, p: &Value) -> Result<Value> {
         let mut job = self.get(&text(p, "job")?)?;
         if job.kind != "job" || p["revision"].as_i64() != Some(job.revision) {
             return Err(conflict());
         }
         self.startable(&job)?;
-        let mut ticket = self.parent(&job)?;
+        let ticket = self.parent(&job)?;
         if !matches!(job.body["status"].as_str(), Some("todo" | "doing"))
             || !matches!(ticket.body["status"].as_str(), Some("todo" | "doing"))
         {
@@ -1115,17 +1255,7 @@ impl Engine {
         job.started = true;
         job.body["status"] = json!("doing");
         self.save(job.clone(), "status.changed")?;
-        ticket.started = true;
-        ticket.body["status"] = json!("doing");
-        self.save(ticket.clone(), "status.changed")?;
-        let mut task = self.parent(&ticket)?;
-        if !task.started || task.body["status"] == "todo" {
-            task.started = true;
-            if task.body["status"] == "todo" {
-                task.body["status"] = json!("doing");
-            }
-            self.save(task, "status.changed")?;
-        }
+        self.mark_ticket_started(ticket)?;
         let mut run_id = json!({});
         if let Some(id) = p.get("id") {
             run_id["id"] = id.clone();
@@ -1149,53 +1279,6 @@ impl Engine {
         run.active = false;
         let id = run.id.clone();
         self.save(run, "run.finished")?;
-        Ok(self.record_view(&self.get(&id)?))
-    }
-    pub fn report_progress(&mut self, p: &Value) -> Result<Value> {
-        if p.get("mode").is_some_and(|mode| mode != "execution") {
-            return Err(rule(
-                "Run progress must be reported by its execution Session",
-            ));
-        }
-        let mut run = self.expect(p)?;
-        self.authorize_run(&json!(run.id), &run)?;
-        if p.get("percent").is_none() && p.get("message").is_none() {
-            return Err(invalid("percent or message is required"));
-        }
-        let mut progress = run.flags.get("progress").cloned().unwrap_or(json!({}));
-        for field in ["percent", "message"] {
-            let Some(value) = p.get(field) else {
-                continue;
-            };
-            if value.is_null() {
-                progress.as_object_mut().unwrap().remove(field);
-                continue;
-            }
-            if field == "percent" {
-                if value.as_u64().is_none_or(|percent| percent > 100) {
-                    return Err(invalid("percent must be an integer from 0 to 100 or null"));
-                }
-            } else {
-                let message = text(p, "message")?;
-                if message.len() > 2048
-                    || message
-                        .chars()
-                        .any(|c| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c))
-                {
-                    return Err(invalid(
-                        "message must be a single line of at most 2048 UTF-8 bytes without control characters",
-                    ));
-                }
-            }
-            progress[field] = value.clone();
-        }
-        if progress.as_object().unwrap().is_empty() {
-            run.flags.as_object_mut().unwrap().remove("progress");
-        } else {
-            run.flags["progress"] = progress;
-        }
-        let id = run.id.clone();
-        self.save(run, "run.progress_changed")?;
         Ok(self.record_view(&self.get(&id)?))
     }
     fn authorize_run(&self, value: &Value, target: &record::Model) -> Result<()> {
@@ -1321,8 +1404,8 @@ impl Engine {
         }
         match p.get("mode").and_then(Value::as_str) {
             Some("management") => self.authorize_management(p)?,
-            None | Some("session") => self.authorize(&ticket)?,
-            _ => return Err(invalid("Evidence mode must be session or management")),
+            None | Some("execution") => self.authorize(&ticket)?,
+            _ => return Err(invalid("Evidence mode must be execution or management")),
         }
         let evidence = text(p, "evidence")?;
         let mut run = self.get(&text(p, "evidence_run")?)?;
@@ -1482,10 +1565,7 @@ impl Engine {
                 "An open Run must belong to the current non-terminal Job",
             ));
         }
-        self.check_session(&ticket.body)?;
-        if self.get(&text(&ticket.body, "session_id")?)?.body["ended"].is_string() {
-            return Err(rule("An open Run cannot be restored into an ended Session"));
-        }
+        self.check_worker(&ticket.body)?;
         for id in strings(&ticket.body, "depends", false)? {
             let dependency = self.raw(&id)?;
             if dependency.kind != "ticket" || dependency.body["status"] != "completed" {
@@ -1510,7 +1590,6 @@ impl Engine {
         let mut bodies = vec![];
         let mut included = BTreeSet::new();
         let mut workers = BTreeSet::new();
-        let mut sessions = BTreeSet::new();
         for row in self
             .rows
             .values()
@@ -1533,7 +1612,6 @@ impl Engine {
                     .map(|r| r.id.clone()),
             );
             workers.insert(text(&row.body, "worker_id")?);
-            sessions.insert(text(&row.body, "session_id")?);
             bodies.push(self.record_body(row));
         }
         for id in &tickets {
@@ -1587,19 +1665,10 @@ impl Engine {
                 if row.kind == "worker" {
                     workers.insert(row.id.clone());
                 }
-                if row.kind == "session" {
-                    sessions.insert(row.id.clone());
-                }
             }
         }
         value["workers"] = json!(
             workers
-                .iter()
-                .map(|id| self.get(id).map(|r| r.body))
-                .collect::<Result<Vec<_>>>()?
-        );
-        value["sessions"] = json!(
-            sessions
                 .iter()
                 .map(|id| self.get(id).map(|r| r.body))
                 .collect::<Result<Vec<_>>>()?
@@ -1621,12 +1690,9 @@ impl Engine {
         for worker in document.workers {
             pending.push(("worker", None, document::to_value(&worker), 0));
         }
-        for session in document.sessions {
-            pending.push(("session", None, document::to_value(&session), 0));
-        }
         if let Some(mut project) = document.project {
             let tasks = std::mem::take(&mut project.tasks);
-            let knowledge = std::mem::take(&mut project.knowledge);
+            let knowledge = std::mem::take(&mut project.knowledges);
             pending.push(("project", None, document::to_value(&project), 0));
             for knowledge in knowledge {
                 pending.push((
@@ -1670,11 +1736,7 @@ impl Engine {
         for (kind, parent, body, order) in pending {
             let id = text(&body, "id")?;
             if let Some(old) = self.rows.get(&id) {
-                if matches!(kind, "worker" | "session")
-                    && !old.deleted
-                    && old.kind == kind
-                    && old.body == body
-                {
+                if kind == "worker" && !old.deleted && old.kind == kind && old.body == body {
                     continue;
                 }
                 return Err(conflict());
@@ -1685,15 +1747,12 @@ impl Engine {
             if let Some(parent) = &parent {
                 self.get(parent)?;
             }
-            if kind == "session" && self.get(&text(&body, "worker_id")?)?.kind != "worker" {
-                return Err(rule("Session needs a Worker"));
-            }
             if kind == "ticket" {
                 let task = self.get(&text(&body, "task_id")?)?;
                 if task.kind != "task" || (terminal(&task.body) && !terminal(&body)) {
                     return Err(rule("Ticket needs a Task"));
                 }
-                self.check_session(&body)?;
+                self.check_worker(&body)?;
             }
             let active = kind == "run" && body.get("result").is_none();
             let started = active || matches!(body["status"].as_str(), Some("doing" | "completed"));
@@ -1768,6 +1827,13 @@ impl Engine {
             }
             self.dependencies(ticket)?;
         }
+        for row in self
+            .rows
+            .values()
+            .filter(|row| matches!(row.kind.as_str(), "task" | "ticket") && !row.deleted)
+        {
+            self.validate_knowledge_refs(&row.body, &self.project(row)?)?;
+        }
         self.check_cycles()?;
         Ok(json!({"imported": count}))
     }
@@ -1783,7 +1849,6 @@ impl Engine {
             "run.start" => self.start_run(p),
             "run.finish" => self.finish_run(p),
             "run.wait" => self.wait_run(p),
-            "run.progress" => self.report_progress(p),
             _ => {
                 let (kind, action) = method
                     .split_once('.')
@@ -1825,6 +1890,15 @@ fn initial_status(body: &mut Value) -> Result<()> {
     body["status"] = json!("todo");
     Ok(())
 }
+fn id_series(mut number: u128, length: usize) -> String {
+    let mut series = String::with_capacity(length);
+    for _ in 0..length {
+        series.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(number % 36) as usize] as char);
+        number /= 36;
+    }
+    series
+}
+
 fn increment(number: &str) -> String {
     let mut bytes = number.as_bytes().to_vec();
     for byte in bytes.iter_mut().rev() {

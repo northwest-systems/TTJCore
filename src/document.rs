@@ -1,25 +1,24 @@
-//! TTJ 1.1.0 JSON document model.
+//! TTJ 1.2.0 JSON document model.
 //!
 //! A TTJ document always uses the same root schema: `protocol`, `workers[]`,
-//! `sessions[]`, the single `project` object (with `knowledge[]` and `tasks[]`)
+//! the single `project` object (with `knowledges[]` and `tasks[]`)
 //! and the root `tickets[]` (with `jobs[].runs[]`). Empty arrays and an absent
 //! `project` are omitted on output and read back as empty, so one schema covers
 //! both a single combined file and Task/Ticket split files.
-use crate::{PROTOCOL, Result, invalid, rule};
+use crate::{PROTOCOL, Result, invalid, rule, supported_protocol};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-/// Record kinds whose IDs follow `<prefix>-<6 or 8 alphanumerics>-<n>`.
-pub const ID_KINDS: [(&str, &str); 7] = [
+/// Record kinds with generated TTJ IDs.
+pub const ID_KINDS: [(&str, &str); 6] = [
     ("project", "pj"),
     ("task", "tsk"),
     ("ticket", "tkt"),
     ("job", "job"),
     ("run", "run"),
     ("worker", "wkr"),
-    ("session", "ssn"),
 ];
 pub const STATUSES: [&str; 7] = [
     "todo",
@@ -34,7 +33,6 @@ pub const STATUSES: [&str; 7] = [
 pub fn prefix(kind: &str) -> Option<&'static str> {
     ID_KINDS.iter().find(|(k, _)| *k == kind).map(|(_, p)| *p)
 }
-/// Checks `^(pj|tsk|tkt|job|run|wkr|ssn)-[A-Za-z0-9]{6}([A-Za-z0-9]{2})?-[1-9][0-9]*$`.
 pub fn is_id(id: &str) -> bool {
     ID_KINDS.iter().any(|(kind, _)| is_id_of(kind, id))
 }
@@ -45,20 +43,29 @@ pub fn is_id_of(kind: &str, id: &str) -> bool {
     let Some(rest) = id.strip_prefix(prefix).and_then(|r| r.strip_prefix('-')) else {
         return false;
     };
+    if kind == "worker" && rest.len() == 9 && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return true;
+    }
     let Some((series, number)) = rest.split_once('-') else {
         return false;
     };
     matches!(series.len(), 6 | 8)
         && series.bytes().all(|c| c.is_ascii_alphanumeric())
-        && number
-            .bytes()
-            .next()
-            .is_some_and(|c| (b'1'..=b'9').contains(&c))
-        && number.bytes().all(|c| c.is_ascii_digit())
+        && positive_increment(number)
 }
+
+fn positive_increment(number: &str) -> bool {
+    matches!(number.as_bytes().first(), Some(b'1'..=b'9'))
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// Splits a TTJ ID into its series and increment for natural ordering.
 pub fn sequence(id: &str) -> Option<(&str, u64)> {
     let (head, number) = id.rsplit_once('-')?;
+    if head == "wkr" {
+        return None;
+    }
     Some((head, number.parse().ok()?))
 }
 
@@ -69,10 +76,7 @@ fn id_field(kind: &str, field: &str, id: &str) -> Result<()> {
     if is_id_of(kind, id) {
         Ok(())
     } else {
-        Err(fail(format!(
-            "{field} must be a {kind} ID like {}-a1b2c3d4-1",
-            prefix(kind).unwrap_or_default()
-        )))
+        Err(fail(format!("{field} must be a valid {kind} ID")))
     }
 }
 fn non_empty(field: &str, value: &str) -> Result<()> {
@@ -129,8 +133,6 @@ pub struct Document {
     pub protocol: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<Worker>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sessions: Vec<Session>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<Project>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -144,21 +146,11 @@ pub struct Worker {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Session {
-    pub id: String,
-    pub worker_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended: Option<String>,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Project {
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub knowledge: Vec<Knowledge>,
+    pub knowledges: Vec<Knowledge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<Task>,
 }
@@ -169,7 +161,6 @@ pub struct Knowledge {
     #[serde(default = "active")]
     pub status: String,
     pub content: String,
-    pub basis: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supersedes: Option<String>,
 }
@@ -177,8 +168,10 @@ pub struct Knowledge {
 #[serde(deny_unknown_fields)]
 pub struct Task {
     pub id: String,
-    pub objective: String,
+    pub title: String,
     pub criteria: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledges: Vec<String>,
     #[serde(default = "todo")]
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,6 +180,8 @@ pub struct Task {
     pub resume: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<Handoff>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoffs: Vec<Handoff>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -195,8 +190,6 @@ pub struct Handoff {
     pub current_ticket_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_job_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,6 +201,10 @@ pub struct Handoff {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_ticket_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_by_ticket_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -216,8 +213,9 @@ pub struct Ticket {
     pub id: String,
     pub task_id: String,
     pub worker_id: String,
-    pub session_id: String,
-    pub objective: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledges: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclusions: Vec<String>,
     #[serde(default = "todo")]
@@ -248,7 +246,7 @@ pub struct Ref {
 #[serde(deny_unknown_fields)]
 pub struct Job {
     pub id: String,
-    pub objective: String,
+    pub title: String,
     pub criteria: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
@@ -298,19 +296,11 @@ impl Worker {
         non_empty("Worker.name", &self.name)
     }
 }
-impl Session {
-    pub fn check(&self) -> Result<()> {
-        id_field("session", "Session.id", &self.id)?;
-        id_field("worker", "Session.worker_id", &self.worker_id)?;
-        optional_datetime("Session.started", &self.started)?;
-        optional_datetime("Session.ended", &self.ended)
-    }
-}
 impl Project {
     pub fn check(&self) -> Result<()> {
         id_field("project", "Project.id", &self.id)?;
         non_empty("Project.name", &self.name)?;
-        for knowledge in &self.knowledge {
+        for knowledge in &self.knowledges {
             knowledge.check()?;
         }
         for task in &self.tasks {
@@ -323,7 +313,6 @@ impl Knowledge {
     pub fn check(&self) -> Result<()> {
         non_empty("Knowledge.id", &self.id)?;
         non_empty("Knowledge.content", &self.content)?;
-        non_empty("Knowledge.basis", &self.basis)?;
         optional_text("Knowledge.supersedes", &self.supersedes)?;
         if !matches!(self.status.as_str(), "active" | "supersed") {
             return Err(fail("Knowledge status must be active or supersed"));
@@ -334,12 +323,13 @@ impl Knowledge {
 impl Task {
     pub fn check(&self) -> Result<()> {
         id_field("task", "Task.id", &self.id)?;
-        non_empty("objective", &self.objective)?;
+        non_empty("title", &self.title)?;
+        texts("Task.knowledges", &self.knowledges, false)?;
         texts("criteria", &self.criteria, true)?;
         status(&self.status)?;
         optional_datetime("deadline", &self.deadline)?;
         optional_text("resume", &self.resume)?;
-        if let Some(handoff) = &self.handoff {
+        for handoff in self.handoff.iter().chain(&self.handoffs) {
             if self.status == "completed" {
                 return Err(rule("A completed Task must not keep its volatile handoff"));
             }
@@ -356,8 +346,13 @@ impl Handoff {
                 "handoff.current_ticket_id",
                 &self.current_ticket_id,
             ),
+            ("ticket", "handoff.target_ticket_id", &self.target_ticket_id),
+            (
+                "ticket",
+                "handoff.received_by_ticket_id",
+                &self.received_by_ticket_id,
+            ),
             ("worker", "handoff.worker_id", &self.worker_id),
-            ("session", "handoff.session_id", &self.session_id),
             ("job", "handoff.current_job_id", &self.current_job_id),
         ] {
             if let Some(id) = value {
@@ -366,6 +361,12 @@ impl Handoff {
         }
         texts("handoff.blockers", &self.blockers, false)?;
         texts("handoff.notes", &self.notes, false)?;
+        if let (Some(target), Some(receiver)) =
+            (&self.target_ticket_id, &self.received_by_ticket_id)
+            && target != receiver
+        {
+            return Err(rule("Handoff recipient must match its target Ticket"));
+        }
         optional_datetime("handoff.updated", &self.updated)
     }
 }
@@ -374,8 +375,8 @@ impl Ticket {
         id_field("ticket", "Ticket.id", &self.id)?;
         id_field("task", "task_id", &self.task_id)?;
         id_field("worker", "worker_id", &self.worker_id)?;
-        id_field("session", "session_id", &self.session_id)?;
-        non_empty("objective", &self.objective)?;
+        non_empty("title", &self.title)?;
+        texts("Ticket.knowledges", &self.knowledges, false)?;
         texts("exclusions", &self.exclusions, false)?;
         status(&self.status)?;
         texts("depends", &self.depends, false)?;
@@ -415,7 +416,7 @@ impl Ticket {
 impl Job {
     pub fn check(&self) -> Result<()> {
         id_field("job", "Job.id", &self.id)?;
-        non_empty("objective", &self.objective)?;
+        non_empty("title", &self.title)?;
         texts("criteria", &self.criteria, true)?;
         optional_text("instructions", &self.instructions)?;
         status(&self.status)?;
@@ -460,11 +461,10 @@ impl Wait {
 fn parse<T: for<'de> Deserialize<'de>>(what: &str, value: &Value) -> Result<T> {
     serde_json::from_value(value.clone()).map_err(|e| fail(format!("Invalid {what}: {e}")))
 }
-/// Validates one stored record body against the TTJ 1.1.0 schema.
+/// Validates one stored record body against the TTJ 1.2.0 schema.
 pub fn check_record(kind: &str, body: &Value) -> Result<()> {
     match kind {
         "worker" => parse::<Worker>("Worker", body)?.check(),
-        "session" => parse::<Session>("Session", body)?.check(),
         "project" => parse::<Project>("Project", body)?.check(),
         "knowledge" => parse::<Knowledge>("Knowledge", body)?.check(),
         "task" => parse::<Task>("Task", body)?.check(),
@@ -538,11 +538,8 @@ impl Document {
             ..Self::default()
         }
     }
-    /// Reads a TTJ 1.1.0 document. Omitted arrays become empty arrays.
+    /// Reads a supported TTJ document. Omitted arrays become empty arrays.
     pub fn parse(value: &Value) -> Result<Self> {
-        if value.get("protocol").and_then(Value::as_str) != Some(PROTOCOL) {
-            return Err(fail(format!("protocol must be {PROTOCOL}")));
-        }
         let document: Self = parse("TTJ document", value)?;
         document.validate()?;
         Ok(document)
@@ -552,8 +549,8 @@ impl Document {
     }
     /// Checks every record and the references that can be resolved inside this document.
     pub fn validate(&self) -> Result<()> {
-        if self.protocol != PROTOCOL {
-            return Err(fail(format!("protocol must be {PROTOCOL}")));
+        if supported_protocol(&self.protocol).is_none() {
+            return Err(fail("Unsupported TTJ document protocol"));
         }
         let mut ids = BTreeSet::new();
         let mut unique = |id: &str| {
@@ -569,28 +566,32 @@ impl Document {
             unique(&worker.id)?;
             workers.insert(worker.id.as_str(), worker);
         }
-        let mut sessions = BTreeMap::new();
-        for session in &self.sessions {
-            session.check()?;
-            unique(&session.id)?;
-            if !self.workers.is_empty() && !workers.contains_key(session.worker_id.as_str()) {
-                return Err(rule(format!(
-                    "Session {} references an unknown Worker",
-                    session.id
-                )));
-            }
-            sessions.insert(session.id.as_str(), session);
-        }
         let mut tasks = BTreeSet::new();
         if let Some(project) = &self.project {
             project.check()?;
             unique(&project.id)?;
-            for knowledge in &project.knowledge {
+            for knowledge in &project.knowledges {
                 unique(&knowledge.id)?;
             }
             for task in &project.tasks {
                 unique(&task.id)?;
                 tasks.insert(task.id.as_str());
+            }
+            for references in project
+                .tasks
+                .iter()
+                .map(|task| &task.knowledges)
+                .chain(self.tickets.iter().map(|ticket| &ticket.knowledges))
+            {
+                for id in references {
+                    if !project
+                        .knowledges
+                        .iter()
+                        .any(|knowledge| knowledge.id == *id)
+                    {
+                        return Err(rule("knowledges must reference Knowledge in this Project"));
+                    }
+                }
             }
         }
         for ticket in &self.tickets {
@@ -610,17 +611,6 @@ impl Document {
             }
             if !workers.is_empty() && !workers.contains_key(ticket.worker_id.as_str()) {
                 return Err(rule("Ticket references an unknown Worker"));
-            }
-            if !sessions.is_empty() && !sessions.contains_key(ticket.session_id.as_str()) {
-                return Err(rule("Ticket references an unknown Session"));
-            }
-            if let Some(session) = sessions.get(ticket.session_id.as_str())
-                && session.worker_id != ticket.worker_id
-            {
-                return Err(rule(format!(
-                    "Ticket {} session belongs to another Worker",
-                    ticket.id
-                )));
             }
         }
         let depends: BTreeMap<_, _> = self
@@ -669,8 +659,8 @@ impl Document {
     pub fn merge(documents: impl IntoIterator<Item = Document>) -> Result<Self> {
         let mut merged = Self::new();
         for document in documents {
-            if document.protocol != PROTOCOL {
-                return Err(fail(format!("protocol must be {PROTOCOL}")));
+            if supported_protocol(&document.protocol).is_none() {
+                return Err(fail("Unsupported TTJ document protocol"));
             }
             for worker in document.workers {
                 match merged.workers.iter().find(|w| w.id == worker.id) {
@@ -679,18 +669,6 @@ impl Document {
                     }
                     Some(_) => {}
                     None => merged.workers.push(worker),
-                }
-            }
-            for session in document.sessions {
-                match merged.sessions.iter().find(|s| s.id == session.id) {
-                    Some(existing) if *existing != session => {
-                        return Err(fail(format!(
-                            "Session {} differs between files",
-                            session.id
-                        )));
-                    }
-                    Some(_) => {}
-                    None => merged.sessions.push(session),
                 }
             }
             if let Some(project) = document.project {
@@ -709,17 +687,12 @@ impl Document {
     /// Splits into a Task file (`project.json`) and one file per Ticket (`tickets/<id>.json`).
     pub fn split(&self) -> Vec<(String, Document)> {
         let mut files = vec![];
-        if self.project.is_some()
-            || !self.workers.is_empty()
-            || !self.sessions.is_empty()
-            || self.tickets.is_empty()
-        {
+        if self.project.is_some() || !self.workers.is_empty() || self.tickets.is_empty() {
             files.push((
                 "project.json".to_owned(),
                 Document {
                     protocol: self.protocol.clone(),
                     workers: self.workers.clone(),
-                    sessions: self.sessions.clone(),
                     project: self.project.clone(),
                     tickets: vec![],
                 },
@@ -753,7 +726,6 @@ mod tests {
             "job-1a2b3c4d-10",
             "run-5e6f7a8b-1",
             "wkr-7c8d9e0f-2",
-            "ssn-2b3c4d-1",
         ] {
             assert!(is_id(id), "{id}");
         }
@@ -772,30 +744,31 @@ mod tests {
         }
         assert!(is_id_of("ticket", "tkt-abcdef-1"));
         assert!(!is_id_of("job", "tkt-abcdef-1"));
-        assert_eq!(sequence("job-1a2b3c4d-12"), Some(("job-1a2b3c4d", 12)));
+        assert!(is_id_of("worker", "wkr-01234abcd"));
+        assert!(is_id_of("worker", "wkr-abcdef-10"));
+        assert!(!is_id_of("session", "ssn-wkr-01234abcd-1"));
     }
 
     fn combined() -> Value {
         json!({
-            "protocol": "TTJ/1.1.0",
+            "protocol": PROTOCOL,
             "workers": [{"id": "wkr-7c8d9e0f-1", "name": "Alpha"}],
-            "sessions": [{"id": "ssn-2b3c4d5e-1", "worker_id": "wkr-7c8d9e0f-1",
-                "started": "2026-01-01T01:00:00Z"}],
+
             "project": {"id": "pj-a1b2c3d4-1", "name": "勉強会の運営", "tasks": [{
-                "id": "tsk-e5f6a7b8-1", "objective": "勉強会の案内を用意する",
+                "id": "tsk-e5f6a7b8-1", "title": "勉強会の案内を用意する",
                 "criteria": ["日時・会場・申込方法が正しい案内文が確定している"],
                 "handoff": {"current_ticket_id": "tkt-c9d0e1f2-1", "notes": ["draft"]}}]},
             "tickets": [{
                 "id": "tkt-c9d0e1f2-1", "task_id": "tsk-e5f6a7b8-1",
-                "worker_id": "wkr-7c8d9e0f-1", "session_id": "ssn-2b3c4d5e-1",
-                "objective": "案内文の初稿を作成し確認準備を整える",
+                "worker_id": "wkr-7c8d9e0f-1",
+                "title": "案内文の初稿を作成し確認準備を整える",
                 "exclusions": ["参加者への案内メールの本送信は行わない"],
                 "refs": [{"ticket_id": "tkt-c9d0e1f2-9", "kind": "related"}],
-                "jobs": [{"id": "job-1a2b3c4d-1", "objective": "必要事項を揃えた案内文を作る",
+                "jobs": [{"id": "job-1a2b3c4d-1", "title": "必要事項を揃えた案内文を作る",
                     "criteria": ["ドラフトが保存されている"], "status": "doing",
                     "runs": [{"id": "run-5e6f7a8b-1", "started": "2026-01-01T01:00:00Z",
                         "wait": {"target": "external", "since": "2026-01-01T01:04:30Z"}}]},
-                    {"id": "job-1a2b3c4d-2", "objective": "点検する", "criteria": ["一致している"]}]
+                    {"id": "job-1a2b3c4d-2", "title": "点検する", "criteria": ["一致している"]}]
             }]
         })
     }
@@ -805,17 +778,15 @@ mod tests {
         let document = Document::parse(&combined()).unwrap();
         assert_eq!(document.tickets[0].status, "todo");
         assert_eq!(document.project.as_ref().unwrap().tasks[0].status, "todo");
-        assert!(document.project.as_ref().unwrap().knowledge.is_empty());
+        assert!(document.project.as_ref().unwrap().knowledges.is_empty());
         let value = document.to_value();
-        assert!(value["project"].get("knowledge").is_none());
+        assert!(value["project"].get("knowledges").is_none());
         assert!(value["tickets"][0]["jobs"][1].get("runs").is_none());
         assert!(value["tickets"][0].get("depends").is_none());
         assert_eq!(Document::parse(&value).unwrap(), document);
         let keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
         for key in keys {
-            assert!(
-                ["protocol", "workers", "sessions", "project", "tickets"].contains(&key.as_str())
-            );
+            assert!(["protocol", "workers", "project", "tickets"].contains(&key.as_str()));
         }
     }
 

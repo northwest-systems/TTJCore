@@ -1,6 +1,6 @@
 # PowerShell 7での操作例
 
-TTJ 1.1.0対応の`ttjcore`をPATHに置き、新しいPowerShell 7で順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
+TTJ 1.2.0対応の`ttjcore`をPATHに置き、新しいPowerShell 7で順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
 
 ```powershell
 # サンプル専用のSQLiteと管理主体を使ってCoreを起動する
@@ -19,26 +19,25 @@ function Ttj($method, $params) {
 }
 $management = @{ mode = "management"; actor = @("sample-owner"); reason = "サンプル操作" }
 
-# 作業担当のWorkerと、その実行単位となるSessionを登録する
+# 作業担当のWorkerを登録する
 $worker = Ttj worker.create ($management + @{ record = @{ name = "サンプル担当者" } })
-$session = Ttj session.create ($management + @{ record = @{ worker_id = $worker.record.id } })
 
-# Project・目標のTask・担当SessionとJobを固定したTicketを作成する
+# Project・目標のTask・担当WorkerとJobを固定したTicketを作成する
 $project = Ttj project.create ($management + @{ record = @{ name = "CLIサンプル" } })
 $task = Ttj task.create ($management + @{
     parent = $project.record.id
-    record = @{ objective = "Project名を変更して確認する"; criteria = @("変更後の名前を取得できる") }
+    record = @{ title = "Project名を変更して確認する"; criteria = @("変更後の名前を取得できる") }
 })
 $ticket = Ttj ticket.create ($management + @{ record = @{
-    task_id = $task.record.id; worker_id = $worker.record.id; session_id = $session.record.id
-    objective = "Project名の更新と確認"
-    jobs = @(@{ objective = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である") })
+    task_id = $task.record.id; worker_id = $worker.record.id
+    title = "Project名の更新と確認"
+    jobs = @(@{ title = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である") })
 } })
 $jobId = $ticket.record.jobs[0].id
 
-# 現在JobのRunを、固定されたWorker/Sessionとして開始する
+# 現在JobのRunを、固定されたWorkerとして開始する
 $job = Ttj job.get @{ id = $jobId }
-$execution = @{ actor = @($worker.record.id, $session.record.id); reason = "Project名の確認" }
+$execution = @{ actor = @($worker.record.id); reason = "Project名の確認" }
 $run = (Ttj run.start ($execution + @{ job = $jobId; revision = $job.revision })).run
 
 # 最新revisionでProject名を更新し、取得結果を検証する

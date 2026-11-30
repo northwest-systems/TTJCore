@@ -1,6 +1,6 @@
 # Bashでの操作例
 
-TTJ 1.1.0対応の`ttjcore`と、JSON処理用の`jq`をPATHに置き、新しいBashで順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
+TTJ 1.2.0対応の`ttjcore`と、JSON処理用の`jq`をPATHに置き、新しいBashで順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
 
 ```bash
 # サンプル専用のSQLiteと管理主体を使ってCoreを起動する
@@ -20,24 +20,23 @@ ttj_manage() {
 }
 ttj_get() { ttj "$1.get" "$(jq -cn --arg id "$2" '{id:$id}')"; }
 
-# 作業担当のWorkerと、その実行単位となるSessionを登録する
+# 作業担当のWorkerを登録する
 worker=$(ttj_manage worker.create '{"record":{"name":"サンプル担当者"}}')
-session=$(ttj_manage session.create "$(jq -cn --argjson w "$worker" '{record:{worker_id:$w.record.id}}')")
 
-# Project・目標のTask・担当SessionとJobを固定したTicketを作成する
+# Project・目標のTask・担当WorkerとJobを固定したTicketを作成する
 project=$(ttj_manage project.create '{"record":{"name":"CLIサンプル"}}')
 project_id=$(jq -er '.record.id' <<< "$project")
 task=$(ttj_manage task.create "$(jq -cn --arg id "$project_id" \
-  '{parent:$id,record:{objective:"Project名を変更して確認する",criteria:["変更後の名前を取得できる"]}}')")
-ticket=$(ttj_manage ticket.create "$(jq -cn --argjson t "$task" --argjson w "$worker" --argjson s "$session" \
-  '{record:{task_id:$t.record.id,worker_id:$w.record.id,session_id:$s.record.id,objective:"Project名の更新と確認",
-    jobs:[{objective:"Project名の確認",criteria:["名前がCLIサンプル（確認済み）である"]}]}}')")
+  '{parent:$id,record:{title:"Project名を変更して確認する",criteria:["変更後の名前を取得できる"]}}')")
+ticket=$(ttj_manage ticket.create "$(jq -cn --argjson t "$task" --argjson w "$worker" \
+  '{record:{task_id:$t.record.id,worker_id:$w.record.id,title:"Project名の更新と確認",
+    jobs:[{title:"Project名の確認",criteria:["名前がCLIサンプル（確認済み）である"]}]}}')")
 job_id=$(jq -er '.record.jobs[0].id' <<< "$ticket")
 
-# 現在JobのRunを、固定されたWorker/Sessionとして開始する
+# 現在JobのRunを、固定されたWorkerとして開始する
 job=$(ttj_get job "$job_id")
-execution=$(jq -cn --argjson w "$worker" --argjson s "$session" \
-  '{actor:[$w.record.id,$s.record.id],reason:"Project名の確認"}')
+execution=$(jq -cn --argjson w "$worker" \
+  '{actor:[$w.record.id],reason:"Project名の確認"}')
 run=$(ttj run.start "$(jq -cn --argjson common "$execution" --argjson j "$job" \
   '$common + {job:$j.record.id,revision:$j.revision}')" | jq -ce '.run')
 

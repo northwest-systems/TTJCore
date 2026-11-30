@@ -1874,12 +1874,15 @@ version = "0.2.0"
 dependencies = [
  "base64",
  "interprocess",
+ "percent-encoding",
  "sea-orm",
  "serde",
  "serde_json",
+ "sha2",
  "time",
  "tokio",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
