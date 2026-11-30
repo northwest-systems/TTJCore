@@ -140,10 +140,11 @@ impl Store {
             });
         }
         let actor = strings(&params, "actor", true)?;
-        let reason = if method == "task.purge" && params.get("reason").is_none() {
-            "Taskを削除".to_owned()
-        } else {
-            text(&params, "reason")?
+        let reason = match params.get("reason") {
+            Some(Value::String(reason)) if !reason.trim().is_empty() => reason.clone(),
+            Some(Value::String(_)) | None if method == "task.purge" => "Taskを削除".to_owned(),
+            Some(Value::String(_)) | None => String::new(),
+            Some(_) => return Err(invalid("reason must be a string")),
         };
         let op = match params.get("operation") {
             Some(_) => text(&params, "operation")?,
@@ -186,7 +187,7 @@ impl Store {
             changes: vec![],
             actor: actor.clone(),
             management_actors: self.management_actors.clone(),
-            reason: reason.clone(),
+            reason,
             now: now.clone(),
         };
         let value = engine.apply(method, &params)?;
@@ -300,7 +301,7 @@ impl Store {
                 event: Set(change.event),
                 actor: Set(json!(actor)),
                 timestamp: Set(now.clone()),
-                reason: Set(reason.clone()),
+                reason: Set(engine.reason.clone()),
                 revision: Set(row.revision),
                 before: Set(change.before),
                 after: Set(Some(if row.flags["physical"] == true {
@@ -670,17 +671,18 @@ pub fn discover() -> Value {
                     continue;
                 }
                 methods.push(json!({"name":format!("{kind}.{action}"),"mutates":true,
-                    "required":if action=="create" {if matches!(kind,"task"|"knowledge") {vec!["actor","reason","parent","record"]} else {vec!["actor","reason","record"]}}
-                        else if action=="update" {vec!["actor","reason","id","revision","patch"]}
-                        else {vec!["actor","reason","id","revision"]}}));
+                    "required":if action=="create" {if matches!(kind,"task"|"knowledge") {vec!["actor","parent","record"]} else {vec!["actor","record"]}}
+                        else if action=="update" {vec!["actor","id","revision","patch"]}
+                        else {vec!["actor","id","revision"]}}));
             }
         }
     }
     methods.extend([
-        json!({"name":"job.accept_evidence","mutates":true,"required":["actor","reason","id","revision","evidence_run","run_revision","evidence","status"]}),
+        json!({"name":"job.create","mutates":true,"required":["actor","parent","revision","record"],"optional":["display","operation"],"description":"Append one Job to a non-terminal Ticket once"}),
+        json!({"name":"job.accept_evidence","mutates":true,"required":["actor","id","revision","evidence_run","run_revision","evidence","status"]}),
         json!({"name":"document.export","mutates":false,"required":[],"optional":["project","tickets"]}),
-        json!({"name":"document.import","mutates":true,"required":["actor","reason","documents"]}),
-        json!({"name":"run.wait","mutates":true,"required":["actor","reason","id","revision","wait"]}),
+        json!({"name":"document.import","mutates":true,"required":["actor","documents"]}),
+        json!({"name":"run.wait","mutates":true,"required":["actor","id","revision","wait"]}),
         json!({"name":"ticket.snapshot","mutates":false,"required":["id"],"description":"Read by Ticket or Job ID with parent Task, latest Run, scoped context (array of strings), and cursor atomically"}),
         json!({"name":"task.purge","mutates":true,"required":["actor","id","revision"],
             "description":"Physically remove a terminal Task and all descendants; retain summary history and Knowledge; reject external Ticket references"}),
@@ -690,22 +692,23 @@ pub fn discover() -> Value {
         json!({"name":"events.subscribe","mutates":false,"required":[],"transport":"persistent IPC or rpc stdio bridge"}),
         json!({"name":"project.snapshot","mutates":false,"required":["id"]}),
         json!({"name":"timeline.list","mutates":false,"required":["project"]}),
-        json!({"name":"status.set","mutates":true,"required":["actor","reason","id","revision","status"]}),
-        json!({"name":"run.start","mutates":true,"required":["actor","reason","job","revision"]}),
-        json!({"name":"run.finish","mutates":true,"required":["actor","reason","id","revision","result"]}),
+        json!({"name":"status.set","mutates":true,"required":["actor","id","revision","status"]}),
+        json!({"name":"run.start","mutates":true,"required":["actor","job","revision"]}),
+        json!({"name":"run.finish","mutates":true,"required":["actor","id","revision","result"]}),
     ]);
     json!({"methods":methods,
         "record_fields":{
             "project":{"required":["name"]},
             "task":{"required":["title","criteria"],"parent":"Project ID in params.parent","optional":["deadline","resume","handoffs","handoff","status","knowledges"]},
             "worker":{"required":["name"]},
-            "ticket":{"required":["task_id","worker_id","title"],"optional":["jobs","exclusions","depends","refs","knowledges","artifacts","resume","status"],
-                "jobs":"Array of complete Job objects; IDs and order are fixed atomically"},
-            "job":{"required":["title","criteria"],"optional":["instructions","status"]},
+            "ticket":{"required":["task_id","worker_id","title","jobs"],"optional":["exclusions","depends","refs","knowledges","artifacts","resume","status"],
+                "jobs":"At least one complete Job object on creation; existing IDs and order are fixed","appended":"Set after the one permitted Job append"},
+            "job":{"required":["title","criteria"],"optional":["instructions","status","run"]},
             "knowledge":{"required":["content"],"parent":"Project ID in params.parent","optional":["supersedes"]}
         },
         "field_types":{
             "title":"Non-empty string",
+            "run":"Set true at Job creation to allow Run execution",
             "criteria":"Non-empty array of non-empty strings",
             "actor":"Management actor identifiers, or [worker_id] for Run execution",
             "depends":"Array of Ticket IDs",
@@ -725,11 +728,11 @@ pub fn discover() -> Value {
             "write":"Optional display object on create/update; inline Job definitions may include display"},
         "mutation_options":{
         "mode":"execution (assigned Worker; Run is optional), or management (requires a configured principal)",
+        "reason":"History text; required for Task/Job cancellation, Ticket dependency changes, and retiring Knowledge without a replacement",
         "operation":"Caller-generated unique id for safe retries; generated when omitted",
         "revision":"Revision returned by the latest read; required for updates/deletes",
-        "criteria_met":"Required true, with result evidence, for Task/Job completion",
+        "result":"Optional result when completing a Task or Job; omission preserves the recorded result",
         "release":"Required true to release an explicit pause",
-        "resolved":"Required true to attest that waiting/blocking constraints are resolved",
-        "safety":"Required explanation before retrying or following an unconfirmed stopped Run"
+        "resolved":"Required true to attest that waiting/blocking constraints are resolved"
     }})
 }

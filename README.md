@@ -7,11 +7,11 @@
 
 ## 概要
 
-[TTJ 1.2.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・WorkerとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.0です。
+[TTJ 1.2.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・WorkerとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.1です。
 
 SQLiteを標準とし、SeaORMを介して任意のPostgreSQLへ切り替えられます。変更・履歴・再送結果を同じtransactionで保存します。CoreはTCPポートを開かず、Windowsではnamed pipe、Linux・macOSではUnix domain socketを使用します。
 
-Taskは単一のproject内に置き、Ticketはルートtickets配列からtask_idでTaskを参照します。WorkerとSessionでTicketの固定担当を識別します。Ticketと順序付きJobは一括作成し、作成後の計画変更を拒否します。終了したTaskは`task.purge`で配下を一括物理削除し、要約履歴とProjectのKnowledgeを残せます。既存の`delete`操作は履歴・依存参照を残す論理削除です。
+Taskは単一のproject内に置き、Ticketはルートtickets配列からtask_idでTaskを参照します。Ticket の担当は Worker です。Ticket と当初の Job を一括作成し、未終了 Ticket には `job.create` で末尾に1件だけ追加できます。Run を使う Job は作成時に `run: true` を指定します。終了したTaskは`task.purge`で配下を一括物理削除し、要約履歴とProjectのKnowledgeを残せます。既存の`delete`操作は履歴・依存参照を残す論理削除です。
 
 ## クイックスタート
 
@@ -146,6 +146,8 @@ passwordはURL encodeし、認証・TLS設定に応じた接続optionを指定�
 管理操作には、起動時に`TTJCORE_MANAGEMENT_ACTORS`へ許可主体のJSON配列（例：`["operator"]`）を設定し、requestに`mode:"management"`と対応actorを明示します。既定では管理主体を許可しません。実行由来の更新は固定Worker/Sessionと現行Runに結び付けます。詳細は[protocol](skills/ttjcore/references/protocol.md)を参照してください。
 
 DB設定はensure・init・serveが使います。call・rpcと各UIは同じprofileのCoreに接続し、DBへ直接接続しません。
+
+`ttjcore --home /path/to/profile migrate` は対象の Core を停止し、TTJ 1.1.0 形式の DB を 1.2.0 に移行します。既存の履歴、表示設定、レコード ID は引き継ぎます。CLI は移行の有無と停止前の起動状態を返します。実行後に Core を起動するには `ensure` を使います。
 
 ## API・LLMからの利用
 

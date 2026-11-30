@@ -64,16 +64,18 @@ Project → Task → Ticket → Job の階層を持ち、Run は Job、Knowledge
 | Worker | name | id |
 | Project | name | id |
 | Task | title, criteria。params.parentにProject ID | id, deadline, resume, handoffs, knowledges |
-| Ticket | task_id, worker_id, title | id, jobs, exclusions, depends, refs, knowledges, artifacts, resume |
-| Job | title, criteria | id, instructions |
+| Ticket | task_id, worker_id, title, jobs（1件以上） | id, exclusions, depends, refs, knowledges, artifacts, resume |
+| Job | title, criteria | id, instructions, run |
 | Knowledge | content。params.parentにProject ID | id, supersedes |
 
-Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照結果でもJobオブジェクト配列を返し、各Jobの`runs`にRunを内包します。Ticket の担当 Worker と作業定義は確定後に固定します。Job 列は作成時に固定します。会話の再開やセッションの引き継ぎだけで Ticket・Job を再作成しません。
+当初の Job は `ticket.create` の `record.jobs` に実行順で1件以上指定します。Run を使う Job は作成時に `run: true` を指定します。各 Job の `runs` には実際に開始した Run を格納します。状態更新は Run の有無にかかわらず利用できます。
+
+`job.create` は未終了 Ticket の末尾へ1件だけ追加します。`parent` に Ticket ID、`revision` に Ticket の revision、`record` に Job 定義を指定します。Ticket の `appended` が `true` になると、その Ticket での追加は終了です。
 
 | field | 型・扱い |
 |---|---|
 | actor | 空でないstring配列。実際のparticipantを指定 |
-| reason | 空でないstring |
+| reason | 履歴用文字列。Task・Job の中止、Ticket の依存変更、後継なしの Knowledge の廃止で Core が入力を必須とする |
 | criteria | 空でないstring配列 |
 | exclusions | Ticketの除外事項を示すstring配列 |
 | depends | Ticket ID配列。循環は不可 |
@@ -87,16 +89,16 @@ Jobは`ticket.create`の`record.jobs`に完全な定義を並べます。参照�
 |---|---|
 | `<kind>.get` | `id`。record wrapperを返す |
 | `<kind>.list` | optionalの`parent`・`project`で絞り込み。`items`と`cursor`を返す |
-| `<kind>.create` | `actor, reason, record`。Job・Runを除く |
-| `<kind>.update` | `actor, reason, id, revision, patch`。Runを除く |
-| `<kind>.delete` | `actor, reason, id, revision`。Job・Runを除く |
+| `<kind>.create` | `actor, record`。Job・Runを除く |
+| `<kind>.update` | `actor, id, revision, patch`。Runを除く |
+| `<kind>.delete` | `actor, id, revision`。Job・Runを除く |
 | `project.snapshot` | Projectの`id`。`project, tasks, timeline, knowledge, dependencies, cursor`を返す |
 | `ticket.snapshot` | Ticket または Job の `id`。`project_id, task, ticket, job, run, context, cursor` を原子的に返す |
 | `timeline.list` | `project`。履歴の配列を返す |
-| `status.set` | `actor, reason, id, revision, status` |
+| `status.set` | `actor, id, revision, status` |
 | `task.purge` | `actor, id, revision`。終了したTaskと全配下を物理削除し要約履歴を保持 |
-| `run.start` | `actor, reason, job, revision`。revisionはJobの値 |
-| `run.finish` | `actor, reason, id, revision, result`。id・revisionはRunの値 |
+| `run.start` | `actor, job, revision`。revisionはJobの値 |
+| `run.finish` | `actor, id, revision, result`。id・revisionはRunの値 |
 | `core.stop` | IPC・rpc経由でCoreを停止。recordの変更とは別の操作 |
 
 `<kind>`は`project`・`task`・`ticket`・`job`・`run`・`knowledge`・`worker`です。削除済みをget・list・timeline.listで読む場合は`include_deleted:true`を指定します。
@@ -117,7 +119,7 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 
 Knowledge 本体は `Project.knowledges[]` に保管します。Ticket は `knowledges[]` に同じ Project の Knowledge ID を保持し、`ticket.create` または `ticket.update` の `patch.knowledges` で参照を指定します。空配列で解除できます。Knowledge 自身は適用先参照を持ちません。Task の `knowledges[]` は保管・管理用で、配下 Ticket へ継承しません。
 
-Ticket 作成時は存在する Worker の worker_id を必須指定します。作成後の担当 Worker と Job 列は固定します。
+Ticket 作成時は存在する Worker の worker_id を必須指定します。作成時の担当 Worker と既存 Job の順序を保持します。
 
 ### 作業の申し送り
 
@@ -139,7 +141,7 @@ Ticketの作成paramsの例:
 {"actor":["operator"],"reason":"作業計画を登録する","operation":"example-ticket-create","record":{"task_id":"<task-id>","worker_id":"<worker-id>","title":"案内を完成させる","jobs":[{"title":"案内を書く","criteria":["必要事項がある"]},{"title":"GitHubでreviewする","criteria":["review結果がある"],"display":{"icon":"github"}}]}}
 ```
 
-変更には actor・reason が必要です。担当 Worker の actor は [worker_id] です。Ticket・Job は Run なしでも更新でき、run を渡す場合は現在の有効 Run を検証します。担当外 Worker や閉じた Run の更新を拒否します。
+変更には actor が必要です。reason を指定すると履歴に残ります。担当 Worker の actor は [worker_id] です。Ticket・Job は Run なしでも更新でき、run を渡す場合は現在の有効 Run を検証します。担当外 Worker や閉じた Run の更新を拒否します。
 
 管理経路では `mode:"management"` を明示し、操作ごとに許可された主体を `actor` に1件指定します。許可主体は Core 起動時の `TTJCORE_MANAGEMENT_ACTORS`（JSON 文字列配列）で設定し、既定では管理権限を付与しません。例えば PowerShell では `$env:TTJCORE_MANAGEMENT_ACTORS = '["operator-a","operator-b"]'` を設定して Core を起動します。設定変更時はCoreを再起動します。ライブラリでは`Store::with_management_actors`で同じ許可主体を設定できます。認証は規格どおり外部環境の責務で、Core profileのIPC credentialは信頼された呼び出し元だけに渡し、gatewayは認証済み主体をactorへ対応付けます。modeや任意のactor名の指定だけでは管理権限を得られません。管理経路では実行元を表す`run`を受け付けません。
 
@@ -180,26 +182,26 @@ Knowledge の理由・根拠は `content` 本文に記載します。誤字な�
 
 statusは`todo`・`doing`・`waiting`・`paused`・`blocked`・`completed`・`canceled`です。
 
-`run.start`にJobのrevisionと実際のactorを渡します。Runのidは省略すると自動発行します。`run.finish`に返されたRunのid・revisionとresultを渡します。Runの終了だけではJobはcompletedになりません。
+`run.start` は `run: true` を指定して作成した Job の revision と実際の actor を受け取ります。Run の id は省略すると自動発行します。`run.finish` に返された Run の id・revision と result を渡し、Job の完了は `status.set` で記録します。
 
-Job・Taskをcompletedにするには、status.setに`criteria_met:true`と確認根拠のresultが必要です。Jobは先行Jobとdependsを満たし、開始済みでactiveなRunが残っていない必要があります。Ticketは全Jobがcompletedまたはcanceledになるとcompletedへ集約され、Ticket自身のcanceledを優先します。Taskは少なくとも1つのTicketを持ち、全Ticketがcompletedまたはcanceledである必要があります。
+Job・Task の達成条件を満たしたら、`status.set` で `completed` を指定します。結果を記録する場合は `result` を指定でき、省略時は記録済みの結果を保持します。Jobは先行Jobとdependsを満たし、開始済みでactiveなRunが残っていない必要があります。Ticketは全Jobがcompletedまたはcanceledになるとcompletedへ集約され、Ticket自身のcanceledを優先します。Taskは少なくとも1つのTicketを持ち、全Ticketがcompletedまたはcanceledである必要があります。
 
 | option | 扱い |
 |---|---|
 | release:true | pausedを解除する際に指定 |
 | resolved:true | waiting・blockedの原因を解消したことを確認して指定 |
-| criteria_met:true, result | Job・Taskをcompletedにする際に指定 |
+| result | Job・Task の完了時に任意で記録する結果 |
 | mode: execution（省略可） | Run の有無にかかわらず担当 Worker が Ticket・Job を更新する。actor は [worker_id]。Task の最終確定は認可された主体が管理経路で行う |
 | run | mode: execution で使う有効な Run。終了・失効した Run は使用不可 |
-| retry_of, safety | run.startで再試行する場合の閉じた元Runと停止・安全確認内容。Ticket内に過去Runがある開始ではsafetyが必要 |
+| retry_of | 再試行の元になった同じ Job の終了済み Run。任意 |
 
-同じTicketの別Jobの同時実行、未完了のdependsを飛ばす開始、completed・canceledからの復帰を拒否します。同一Ticketで開いたRunは最大1件です。run.start・run.finish・run.waitのactorは`["<worker-id>","<session-id>"]`とし、担当 Worker と一致させます。
+同じTicketの別Jobの同時実行、未完了のdependsを飛ばす開始、completed・canceledからの復帰を拒否します。同一Ticketで開いたRunは最大1件です。run.start・run.finish・run.waitのactorは`["<worker-id>"]`とし、担当 Worker と一致させます。
 
 CoreはRunとDB内の更新権を管理します。外部processの起動・監視・OS上の停止は行いません。停止要求はevent・constraintsに記録されるため、実行側が実際の停止を確認して記録してください。
 
 ## 終了後の外部証拠
 
-`job.accept_evidence`は実行終了後に届く承認などを取り込む専用経路です。`id, revision`は現在Job、`evidence_run, run_revision`はそのJobの閉じたRunを指します。`evidence`に待機条件・成果との照合内容を記録し、未解決waitがあれば`wait_met:true`を必須とします。`status`は`doing`・`todo`・`completed`で、completedには`criteria_met:true`と`result`も必要です。担当 Worker（actor は [worker_id]）または許可された管理主体（mode=management）のみが使えます。管理経路にあるrun禁止は、この専用経路でも維持します。evidence_runは証拠の対象参照であり、旧Runによる実行権ではありません。
+`job.accept_evidence`は実行終了後に届く承認などを取り込む専用経路です。`id, revision`は現在Job、`evidence_run, run_revision`はそのJobの閉じたRunを指します。`evidence`に待機条件・成果との照合内容を記録し、未解決waitがあれば`wait_met:true`を必須とします。`status`は`doing`・`todo`・`completed`です。判定結果を記録する場合は `result` を指定できます。担当 Worker（actor は [worker_id]）または許可された管理主体（mode=management）のみが使えます。管理経路にあるrun禁止は、この専用経路でも維持します。evidence_runは証拠の対象参照であり、旧Runによる実行権ではありません。
 
 対象Ticketがpaused・blocked・終端、親Taskがpaused・終端、現在Jobがwaiting/doing以外、または有効Runが残る場合は取り込みを拒否します。照合済みのRun.wait.resolvedとJobの待機解除・完了、Ticketの集約、監査記録を同じtransactionで確定します。どのガードに失敗しても一切変更しません。Runのresult・endedは変更せず、終了済みRunの一般更新も引き続き拒否します。解決したwaitは依存グラフから外し、正式な履歴として保持します。
 
@@ -207,7 +209,7 @@ CoreはRunとDB内の更新権を管理します。外部processの起動・監�
 
 新規エクスポートの文書は `TTJ/1.2.0` です。文書・DB は現行のフィールド形式で用意します。旧 Task・Ticket・Job の `objective` は `title` へ手動で移してください。Knowledge の旧 `basis` と `applies_to` も手動で移行します。1.2.0 で追加したレコードやフィールドを利用するには、それらに対応したクライアントを使います。
 
-`document.export`はoptionalの`project`（Project ID）または`tickets`（Ticket ID配列）で絞り、規格の4キーだけを持つTTJ文書を返します。単一Projectとルートtickets、その担当Workerを含めます。`document.import`には`mode:"management", actor, reason, documents`を指定し、documentsにTTJ文書の配列を渡します。分割ファイルを結合して検証し、全レコードと履歴を一括保存します。既存の同一Workerは共有でき、ほかの既存IDの上書きは拒否します。Ticketファイルだけを追加する場合は対応Task・Workerを先に登録してください。
+`document.export`はoptionalの`project`（Project ID）または`tickets`（Ticket ID配列）で絞り、規格の4キーだけを持つTTJ文書を返します。単一Projectとルートtickets、その担当Workerを含めます。`document.import`には`mode:"management", actor, documents`を指定し、documentsにTTJ文書の配列を渡します。分割ファイルを結合して検証し、全レコードと履歴を一括保存します。既存の同一Workerは共有でき、ほかの既存IDの上書きは拒否します。Ticketファイルだけを追加する場合は対応Task・Workerを先に登録してください。
 
 ```sh
 ttjcore export <project-id> --file combined.json
@@ -221,9 +223,9 @@ Job内のRun.waitはpaused中も保存し、importで未解決待機ガードを
 
 未終了Runのimportでは、現在Jobへの所属・全先行Jobの終端・dependsの全完了・担当 Workerを検証します。paused/waiting/blockedの既存試行の復元は許可しますが、そのまま新しい実行を開始することはできません。再開時には残存ガードと安全確認を評価します。空配列は省略し、読み込み時は空配列へ戻します。Task.project・Task.tickets・Runの逆参照を出力しません。`project.snapshot`はUI用のwrapper・timeline・依存先を含む参照APIで、ファイル保存にはdocument.exportを使います。1.0.0のDBとJSONは自動変換せず、異なるprotocolとして拒否します。
 
-`run.wait`のparamsは`actor, reason, id, revision, wait`です。waitは単一オブジェクトで、更新で省略した内部フィールドは維持し、target・condition・since・resume_point・timeout・resolvedを保持します。別Ticketの完了待ちはtargetにTicket IDを指定します。未解決の待機はpaused・blocked中もdependsと同じグラフで循環検証し、resolved日時のある待機は履歴に残して循環辺から除きます。待機解除前にRunが終了した場合はjob.accept_evidenceで確認可能な応答を取り込みます。終了済みRunをrun.waitや実行元run指定で直接更新することはできません。
+`run.wait`のparamsは`actor, id, revision, wait`です。waitは単一オブジェクトで、更新で省略した内部フィールドは維持し、target・condition・since・resume_point・timeout・resolvedを保持します。別Ticketの完了待ちはtargetにTicket IDを指定します。未解決の待機はpaused・blocked中もdependsと同じグラフで循環検証し、resolved日時のある待機は履歴に残して循環辺から除きます。待機解除前にRunが終了した場合はjob.accept_evidenceで確認可能な応答を取り込みます。終了済みRunをrun.waitや実行元run指定で直接更新することはできません。
 
-Ticket中止ではstatus.setにcancel_reasonが必須です。Task中止では理由を子Ticketのcancel_reasonとして記録します。中止は未終端の子孫へ反映し、有効Runにresult=canceledを記録して閉じ、停止要求を残します。後続の開始には実行側による停止・安全確認が必要です。
+Ticket中止ではstatus.setにcancel_reasonが必須です。Task・Job の中止では reason を指定します。Task 中止の理由は子 Ticket の cancel_reason にも記録します。中止は未終端の子孫へ反映し、有効Runにresult=canceledを記録して閉じ、停止要求を残します。後続の開始には実行側による停止・安全確認が必要です。
 
 ## Event
 

@@ -30,7 +30,7 @@ task=$(ttj_manage task.create "$(jq -cn --arg id "$project_id" \
   '{parent:$id,record:{title:"Project名を変更して確認する",criteria:["変更後の名前を取得できる"]}}')")
 ticket=$(ttj_manage ticket.create "$(jq -cn --argjson t "$task" --argjson w "$worker" \
   '{record:{task_id:$t.record.id,worker_id:$w.record.id,title:"Project名の更新と確認",
-    jobs:[{title:"Project名の確認",criteria:["名前がCLIサンプル（確認済み）である"]}]}}')")
+    jobs:[{title:"Project名の確認",criteria:["名前がCLIサンプル（確認済み）である"],run:true}]}}')")
 job_id=$(jq -er '.record.jobs[0].id' <<< "$ticket")
 
 # 現在JobのRunを、固定されたWorkerとして開始する
@@ -57,7 +57,7 @@ ttj run.finish "$(jq -cn --argjson common "$execution" --argjson r "$run" \
 for row in "$job" "$task"; do
   row=$(ttj_get "$(jq -r '.kind' <<< "$row")" "$(jq -er '.record.id' <<< "$row")")
   ttj_manage status.set "$(jq -cn --argjson r "$row" \
-    '{id:$r.record.id,revision:$r.revision,status:"completed",criteria_met:true,
+    '{id:$r.record.id,revision:$r.revision,status:"completed",
       result:"project.getで名前がCLIサンプル（確認済み）であることを確認した"}')" >/dev/null
 done
 

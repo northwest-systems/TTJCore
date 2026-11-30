@@ -5,6 +5,7 @@ Usage:
   ttjcore [--profile NAME | --home DIR] ensure
   ttjcore [--profile NAME | --home DIR] autostart register|unregister
   ttjcore init
+  ttjcore migrate
   ttjcore serve
   ttjcore stop
   ttjcore methods
@@ -12,7 +13,7 @@ Usage:
   ttjcore rpc
   ttjcore watch TICKET [--osc7501]
   ttjcore export PROJECT (--file FILE | --directory DIR)
-  ttjcore import --file FILE [--file FILE ...] --actor JSON --reason TEXT [--operation ID]
+  ttjcore import --file FILE [--file FILE ...] --actor JSON [--reason TEXT] [--operation ID]
 Environment:
   --profile NAME selects profiles/NAME next to the executable.
   config.json in the profile configures the DB and management actors.
@@ -32,7 +33,10 @@ async fn main() {
 }
 async fn run() -> std::result::Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let home = if args.first().is_some_and(|arg| matches!(arg.as_str(), "--home" | "--profile")) {
+    let home = if args
+        .first()
+        .is_some_and(|arg| matches!(arg.as_str(), "--home" | "--profile"))
+    {
         if args.len() < 3 {
             return Err("A profile selector requires a value and command".into());
         }
@@ -68,6 +72,17 @@ async fn run() -> std::result::Result<(), String> {
         println!(
             "{}",
             json!({"protocol":PROTOCOL,"result":ttjcore::store::discover()})
+        );
+        return Ok(());
+    }
+    if command == "migrate" {
+        if args.len() != 1 {
+            return Err("Use migrate with the selected profile".into());
+        }
+        let (migrated, was_running) = startup::migrate(&home).await?;
+        println!(
+            "{}",
+            json!({"protocol":PROTOCOL,"migrated":migrated,"was_running":was_running})
         );
         return Ok(());
     }
@@ -143,7 +158,7 @@ async fn run() -> std::result::Result<(), String> {
                 "--actor" => params["actor"] = serde_json::from_str(value).map_err(|_| "actor must be a JSON array")?,
                 "--reason" => params["reason"] = json!(value),
                 "--operation" => params["operation"] = json!(value),
-                _ => return Err("Use import --file FILE [--file FILE ...] --actor JSON --reason TEXT [--operation ID]".into()),
+                _ => return Err("Use import --file FILE [--file FILE ...] --actor JSON [--reason TEXT] [--operation ID]".into()),
             }
             index += 2;
         }

@@ -214,6 +214,9 @@ impl Engine {
                 body[*field] = json!(items);
             }
         }
+        if row.kind == "job" && body.get("run").is_none() && body.get("runs").is_some() {
+            body["run"] = json!(true);
+        }
         omit_empty_arrays(&mut body);
         body
     }
@@ -610,11 +613,14 @@ impl Engine {
                     None => vec![],
                     Some(value) => self.prepare_jobs(value, &mut reserved)?,
                 };
+                if jobs.is_empty() {
+                    return Err(invalid("Ticket creation requires at least one Job"));
+                }
                 body["jobs"] = json!(jobs.iter().map(|(job, _)| job).collect::<Vec<_>>());
                 initial_status(&mut body)?;
                 Some(parent.id)
             }
-            _ => return Err(rule("Jobs use ticket.create; Runs use run.start")),
+            _ => return Err(rule("Unsupported record creation")),
         };
         Self::validate(kind, &body)?;
         if kind == "ticket" {
@@ -651,7 +657,10 @@ impl Engine {
                 }
                 self.assign_id("job", &mut job, reserved)?;
                 let display = job.as_object_mut().unwrap().remove("display");
-                Self::allowed(&job, &["id", "title", "criteria", "instructions", "status"])?;
+                Self::allowed(
+                    &job,
+                    &["id", "title", "criteria", "instructions", "status", "run"],
+                )?;
                 initial_status(&mut job)?;
                 Self::validate("job", &job)?;
                 Ok((job, Self::display(display.as_ref())?))
@@ -671,6 +680,38 @@ impl Engine {
             self.save(row, "record.updated")?;
         }
         Ok(())
+    }
+    fn append_job(&mut self, p: &Value) -> Result<Value> {
+        let mut ticket = self.get(&text(p, "parent")?)?;
+        if ticket.kind != "ticket" {
+            return Err(rule("Job requires a Ticket parent"));
+        }
+        self.authorize_change(p, &ticket)?;
+        if p["revision"].as_i64() != Some(ticket.revision) {
+            return Err(conflict());
+        }
+        if terminal(&ticket.body) || terminal(&self.parent(&ticket)?.body) {
+            return Err(rule(
+                "Job can only be added to a non-terminal Ticket and Task",
+            ));
+        }
+        if ticket.body["appended"] == true {
+            return Err(rule("This Ticket has already appended a Job"));
+        }
+        let mut job = p["record"]
+            .as_object()
+            .cloned()
+            .ok_or_else(|| invalid("record must be a Job object"))?;
+        if let Some(display) = p.get("display") {
+            job.insert("display".into(), display.clone());
+        }
+        let jobs = self.prepare_jobs(&json!([job]), &mut BTreeSet::new())?;
+        let job_id = text(&jobs[0].0, "id")?;
+        self.insert_jobs(&ticket.id, self.jobs(&ticket)?.len(), jobs)?;
+        ticket.body["appended"] = json!(true);
+        self.save(ticket, "record.updated")?;
+        self.reconcile()?;
+        Ok(self.record_view(&self.get(&job_id)?))
     }
     fn check_worker(&self, body: &Value) -> Result<()> {
         if self.get(&text(body, "worker_id")?)?.kind != "worker" {
@@ -740,18 +781,14 @@ impl Engine {
         if terminal(&row.body) {
             return Err(rule("Terminal records cannot be changed"));
         }
-        if kind == "ticket" && patch.get("depends").is_some() && row.started {
-            return Err(rule("Dependencies cannot change after execution starts"));
-        }
-        if kind == "task"
-            && row.started
-            && ["title", "criteria"].iter().any(|field| {
-                patch
-                    .get(field)
-                    .is_some_and(|value| *value != row.body[field])
-            })
-        {
-            return Err(rule("Task title and criteria are fixed after work starts"));
+        if kind == "ticket" && patch.get("depends").is_some() {
+            let depends = strings(patch, "depends", false)?;
+            if depends != strings(&row.body, "depends", false)? {
+                if row.started {
+                    return Err(rule("Dependencies cannot change after execution starts"));
+                }
+                text(p, "reason")?;
+            }
         }
         if kind == "knowledge" && row.body["status"] != "active" {
             return Err(rule("Superseded Knowledge cannot be updated"));
@@ -761,6 +798,9 @@ impl Engine {
             && !matches!(patch["status"].as_str(), Some("active" | "supersed"))
         {
             return Err(invalid("Knowledge status must be active or supersed"));
+        }
+        if kind == "knowledge" && patch["status"] == "supersed" {
+            text(p, "reason")?;
         }
         if p.get("display").is_some() {
             let display = Self::display(p.get("display"))?;
@@ -1065,7 +1105,9 @@ impl Engine {
             }
             "blocked" => {
                 row.flags["blocked"] = json!(true);
-                row.body["resume"] = json!(self.reason);
+                if !self.reason.is_empty() {
+                    row.body["resume"] = json!(self.reason);
+                }
             }
             "completed" => {
                 if row.kind == "ticket" {
@@ -1073,16 +1115,16 @@ impl Engine {
                         return Err(rule("Ticket still has non-terminal Jobs"));
                     }
                 } else {
-                    if p["criteria_met"] != true {
-                        return Err(rule(
-                            "Completion requires criteria_met=true and result evidence",
-                        ));
+                    if p.get("criteria_met").is_some_and(|value| *value != true) {
+                        return Err(rule("Completion criteria must be met"));
                     }
-                    let result = text(p, "result")?;
-                    if row.kind == "job" {
-                        row.body["result"] = json!(result);
-                    } else {
-                        row.flags["completion_evidence"] = json!(result);
+                    if p.get("result").is_some() {
+                        let result = text(p, "result")?;
+                        if row.kind == "job" {
+                            row.body["result"] = json!(result);
+                        } else {
+                            row.flags["completion_evidence"] = json!(result);
+                        }
                     }
                     if row.flags["waiting"] == true
                         || row.flags["blocked"] == true
@@ -1117,6 +1159,9 @@ impl Engine {
                 }
             }
             "paused" | "canceled" => {
+                if target == "canceled" && row.kind != "ticket" {
+                    text(p, "reason")?;
+                }
                 let mut targets = self.descendants(&row.id);
                 if row.kind == "job" {
                     targets.extend(self.children(&row.id));
@@ -1227,6 +1272,12 @@ impl Engine {
             return Err(rule("Job and Ticket must be todo or doing"));
         }
         self.authorize(&ticket)?;
+        let run_prepared = job.body["run"]
+            .as_bool()
+            .unwrap_or_else(|| self.children(&job.id).iter().any(|row| row.kind == "run"));
+        if !run_prepared {
+            return Err(rule("This Job was created without Run"));
+        }
         if self
             .jobs(&ticket)?
             .iter()
@@ -1243,14 +1294,6 @@ impl Engine {
             {
                 return Err(rule("Retry requires a closed Run of this Job"));
             }
-        }
-        let previous: Vec<_> = self
-            .jobs(&ticket)?
-            .iter()
-            .flat_map(|j| self.children(&j.id))
-            .collect();
-        if previous.iter().any(|r| r.kind == "run") {
-            text(p, "safety")?;
         }
         job.started = true;
         job.body["status"] = json!("doing");
@@ -1843,6 +1886,7 @@ impl Engine {
                 self.authorize_management(p)?;
                 self.import(p)
             }
+            "job.create" => self.append_job(p),
             "job.accept_evidence" => self.accept_evidence(p),
             "task.purge" => self.purge_task(p),
             "status.set" => self.set_status(p),

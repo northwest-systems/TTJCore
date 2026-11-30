@@ -55,6 +55,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-1",
+          "run": true,
           "title": "セキュリティ運用規約の初稿を執筆する",
           "criteria": [
             "docs/security-policy-v1.md が作成されている"
@@ -94,6 +95,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-2",
+          "run": true,
           "title": "初稿の記載漏れと基準適合性を検証し判定を記録する",
           "criteria": [
             "レビュー結果と判定（approved または changes_requested）が記録されている"
@@ -138,6 +140,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-3",
+          "run": true,
           "title": "緊急時の鍵ローテーション手順節を追記する",
           "criteria": [
             "docs/security-policy-v2.md に鍵ローテーション手順が明記されている"
@@ -155,6 +158,7 @@
         },
         {
           "id": "job-9c0d1e2f-4",
+          "run": true,
           "title": "全チェックリスト項目との整合を確認する",
           "criteria": [
             "チェックリスト全項目との照合が完了している"
@@ -194,6 +198,7 @@
       "jobs": [
         {
           "id": "job-9c0d1e2f-5",
+          "run": true,
           "title": "改訂版規約を最終確認し承認判定を記録する",
           "criteria": [
             "指摘事項解消が確認され approved 判定が記録されている"

@@ -110,7 +110,8 @@
 - [任意] `artifacts: array<string>`：成果物・証拠の参照一覧（空配列時は省略可）。
 - [必須] `cancel_reason: string`（条件付き必須）：Ticket を `status: "canceled"` にする場合は中止理由の記録を必須とする（非 `canceled` 時は省略可）。
 - [任意] `resume: string`：永続正本（`depends`・`Run.wait`・管理履歴）から再開・障害解除条件が一意に分からない場合に1文で記載する（揮発性 `handoff` への記載を理由に省略しない）。
-- [任意] `jobs: array<Job>`：`Job` 実体を実行順に格納し、各 Job に `runs` を内包する。空配列時は省略可。確定後は Job 列を固定する。
+- [必須] `jobs: array<Job>`（正式作成時）：1件以上の `Job` 実体を実行順に格納する。既存文書の読み込みでは、空配列または省略も許容する。確定後は既存の順序を固定し、未終了 Ticket への末尾追加は1件に限る。
+- [任意] `appended: boolean`：確定後に Job を末尾追加したときに `true` とする。未追加時は省略でき、追加後の保存・移行では保持する。
 - [禁止] 旧 `assignee`、複数担当、確定後の `worker_id` 変更、Ticket 独自の `criteria`、旧 `Ticket.handoffs`、`Task` 内への `tickets` ネスト、および `Ticket.jobs` を ID 文字列配列にする実体分離。
 - [必須] Ticket と既定の Job の定義は正式作成時に一括確定する。
 
@@ -167,6 +168,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
+          "run": true,
           "title": "必要事項を揃えた案内文を作る",
           "criteria": [
             "日時・会場・申込方法が記載された案内文ドラフトが保存されている"
@@ -218,6 +220,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
+          "run": true,
           "title": "必要事項を揃えた案内文を作る",
           "criteria": [
             "日時・会場・申込方法が記載された案内文ドラフトが保存されている"
@@ -246,7 +249,8 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
 - [任意] `result: string`：`status` と分離された確認結果・業務判定（例：`passed`・`approved`・`changes_requested`・`failed`・`interrupted`・`error` 等）。
 - [任意] `artifacts: array<string>`：成果物・確認証拠の参照一覧（空配列時は省略可）。
 - [任意] `resume: string`：永続正本（`Run.wait`・管理履歴）から再開・障害解除条件が一意に分からない場合に1文で記載する（揮発性 `handoff` への記載を理由に省略しない）。
-- [任意] `runs: array<Run>`：実行試行（`Run`）オブジェクトの配列（未実行等の空配列時は `[]` または記載省略）。`Run` を `Job` の外に出さない。
+- [任意] `run: boolean`：Run を開始する Job の作成時に `true` を指定する。省略または `false` の Job は状態更新で進める。
+- [任意] `runs: array<Run>`：実際の試行を開始した時点から記録する配列（空配列時は省略可）。状態更新は試行を記録せずに行える。
 - [定義] 親 Ticket と実行順序は `Ticket.jobs` 内の位置から分かるため、親 ID や順序番号を再記入しない。
 - [禁止] Job ごとの個別担当、複雑な分岐・子 Job・待機制御詳細、独立 `Request` オブジェクト、種別分類を追加する。
 - [例] 次は作成時の通常 Job（未実行のため `runs` は省略、Ticket ファイル形式で表記）。
@@ -263,6 +267,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
+          "run": true,
           "title": "必要事項を揃えた案内文を作る",
           "instructions": "前回の開催要領と最新の会場情報を照合して下書きを作成する。",
           "criteria": [
@@ -290,6 +295,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-4",
+          "run": true,
           "title": "公開前検証を実行し結果を記録する",
           "criteria": [
             "全検証コマンドの実行ログと合否判定が保存されている"
@@ -340,6 +346,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-5",
+          "run": true,
           "title": "ステージング用アセットをビルドする",
           "criteria": [
             "ビルド成果物が生成されている"
@@ -357,6 +364,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
         },
         {
           "id": "job-1a2b3c4d-6",
+          "run": true,
           "title": "ステージング環境へ反映スクリプトを実行する",
           "criteria": [
             "ステージング環境への反映と疎通確認が完了している"
@@ -407,6 +415,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
 ## 8. Run（`tickets[].jobs[].runs[]` の要素）
 
 - [定義] `Run` は Job に属する実行試行を任意で記録する正本。コマンド実行かどうかにかかわらず同じ形式で記録する。各 `Job` オブジェクトの内部フィールド `runs`（未実行等の空配列時は `[]` または記載省略）として保持し、実行中であれば `result`（および `ended`）がまだ無く、終了確定時に `result`（および確認できれば `ended`）を記録する。
+- [必須] 新しい Run は作成時に `run: true` とした Job で開始する。
 - [禁止] `Run` を `Job` の外に配置する、または `Run` 内に外出し用の冗長な逆参照を持たせる。
 - [必須] `id: string`：実行試行を識別する自動採番 ID（`run-<英数字6桁または8桁>-<1, 2, 3...>` 形式）。
 - [必須] `started: string`：実作業開始時刻（ISO 8601）。
@@ -428,6 +437,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-6",
+          "run": true,
           "title": "ステージング環境へマイグレーションを適用する",
           "criteria": [
             "承認枠内でマイグレーションが正常適用されている"
@@ -468,6 +478,7 @@ Ticket・Job の作業文脈は、読み出し時に組み立てる `context`（
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
+          "run": true,
           "title": "必要事項を揃えた案内文を作る",
           "criteria": [
             "日時・会場・申込方法が記載された案内文ドラフトが保存されている"
@@ -632,6 +643,7 @@ Knowledge 本体を複製せず、Ticket の `knowledges[]` に ID を記載す�
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
+          "run": true,
           "title": "案内文を作成して照合する",
           "criteria": [
             "日時・会場・申込先が確定情報と一致する"

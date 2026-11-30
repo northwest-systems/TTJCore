@@ -4,8 +4,8 @@
 `Project` 配下に長寿命の成果目標である `Task`（`project.tasks[]`）を作成し、その Task に紐づく単一 Worker（`wkr-7c8d9e0f-1`）担当の `Ticket`（ルート `tickets[]`、`task_id: "tsk-e5f6a7b8-1"`）と最小実行単位の `Job` 列（`tickets[].jobs[]`）を正式作成する。その後、担当 Worker が `Run` を開始し、確認可能な証拠に基づいて作業完了（`status: "completed"` / `Run.result: "succeeded"`）まで一方向に進める最も基本的なシナリオ。
 
 ### 規格上のポイント（どの状態・フィールドを使うか）
-- **`project.tasks[]` とルート `tickets[].jobs[]` の分離と初期状態**：`Task` は `project.tasks[]` に配置し（`Task` 内に `tickets` は持たない）、`Ticket` はルート直下の `tickets[]` に配置して `task_id`（`tsk-*`）で親 Task を必須参照する。初期 `status` はすべて `"todo"`（未実行 Job の `runs` は空配列のため省略可）。Ticket は `worker_id`（`wkr-*`）を持ち、任意フィールド `exclusions` で「その Ticket でやらないこと（対象外・除外事項）」を明記して認識すり合わせ精度を高める（`exclusions` は `Ticket` にのみ配置し、`Job` には置かない）。確定後は担当 Worker（`worker_id`）と `jobs` 配列（順序固定）・作業定義を変更しない。
-- **Run 開始**：対象 Ticket の担当 Worker が現在 Job の内部フィールド `runs`（`tickets[].jobs[].runs[]`）に初回 `Run`（`run-*`）を追加し、実作業開始と同時に Job・Ticket・`todo` の親 Task を一括で `status: "doing"` に遷移させ、`Run.started` を記録する（実行中のため `result` と `ended` はまだ無い）。実行時は `Ticket.exclusions` に記載された対象外作業を行わない。
+- **`project.tasks[]` とルート `tickets[].jobs[]` の分離と初期状態**：`Task` は `project.tasks[]` に配置し（`Task` 内に `tickets` は持たない）、`Ticket` はルート直下の `tickets[]` に配置して `task_id`（`tsk-*`）で親 Task を必須参照する。初期 `status` はすべて `"todo"`（未実行 Job の `runs` は空配列のため省略可）。Ticket は `worker_id`（`wkr-*`）を持ち、任意フィールド `exclusions` で「その Ticket でやらないこと（対象外・除外事項）」を明記して認識すり合わせ精度を高める（`exclusions` は `Ticket` にのみ配置し、`Job` には置かない）。確定後は担当 Worker と既存 Job の定義・順序を固定する。
+- **Run 開始**：作成時に Run を使うと指定した現在 Job の内部フィールド `runs`（`tickets[].jobs[].runs[]`）に初回 `Run`（`run-*`）を追加し、実作業開始と同時に Job・Ticket・`todo` の親 Task を一括で `status: "doing"` に遷移させ、`Run.started` を記録する（実行中のため `result` と `ended` はまだ無い）。実行時は `Ticket.exclusions` に記載された対象外作業を行わない。
 - **完了（completed / succeeded）と `status` / `result` 分離**：TTJ 1.2.0 では「作業工程の完了」を Task・Ticket・Job の `status: "completed"` で表し、Job の業務判定を `Job.result`（例：`"passed"`）、実行試行の成功を `Run.result: "succeeded"`（および `ended` 記録）として明確に分離する。
 
 ### サンプル JSON パターン
@@ -50,6 +50,7 @@
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
+          "run": true,
           "title": "トークン検証ハンドラを実装する",
           "criteria": [
             "src/auth/verify.ts が作成されビルドが通る"
@@ -58,6 +59,7 @@
         },
         {
           "id": "job-1a2b3c4d-2",
+          "run": true,
           "title": "トークン検証ハンドラの単体テストを実行する",
           "criteria": [
             "単体テストが全件合格しテスト結果ログが保存されている"
@@ -99,6 +101,7 @@
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
+          "run": true,
           "title": "トークン検証ハンドラを実装する",
           "criteria": [
             "src/auth/verify.ts が作成されビルドが通る"
@@ -113,6 +116,7 @@
         },
         {
           "id": "job-1a2b3c4d-2",
+          "run": true,
           "title": "トークン検証ハンドラの単体テストを実行する",
           "criteria": [
             "単体テストが全件合格しテスト結果ログが保存されている"
@@ -162,6 +166,7 @@
       "jobs": [
         {
           "id": "job-1a2b3c4d-1",
+          "run": true,
           "title": "トークン検証ハンドラを実装する",
           "criteria": [
             "src/auth/verify.ts が作成されビルドが通る"
@@ -182,6 +187,7 @@
         },
         {
           "id": "job-1a2b3c4d-2",
+          "run": true,
           "title": "トークン検証ハンドラの単体テストを実行する",
           "criteria": [
             "単体テストが全件合格しテスト結果ログが保存されている"

@@ -44,7 +44,7 @@ async fn seed(db: &Store) {
 }
 async fn ticket(db: &Store, id: &str, jobs: &[&str], depends: &[&str]) -> Value {
     change(db,"ticket.create",json!({"record":{"id":id,"worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-1","title":id,"depends":depends,
- "jobs":jobs.iter().map(|id|json!({"id":id,"title":id,"criteria":["Verified"]})).collect::<Vec<_>>()}})).await.unwrap()
+ "jobs":jobs.iter().map(|id|json!({"id":id,"title":id,"criteria":["Verified"],"run":true})).collect::<Vec<_>>()}})).await.unwrap()
 }
 async fn state(
     db: &Store,
@@ -755,7 +755,7 @@ async fn generated_ids_replay_and_display_metadata_stay_outside_ttj_records() {
     short_id(&task["record"]["id"], "tsk-");
     let request = json!({"operation":"auto-ticket","display":{"summary":"Compact card"},
         "record":{"worker_id":"wkr-abcdef-1","task_id":task["record"]["id"],"title":"Review","jobs":[
-        {"title":"Prepare","criteria":["Ready"],"display":{"icon":"job"}},
+        {"title":"Prepare","criteria":["Ready"],"run":true,"display":{"icon":"job"}},
         {"title":"GitHub review","criteria":["Approved"],"display":{"icon":"github"}}]}});
     let ticket = auto(&db, "ticket.create", request.clone()).await.unwrap();
     assert_eq!(ticket, auto(&db, "ticket.create", request).await.unwrap());
@@ -849,7 +849,7 @@ async fn snapshot_resolves_current_and_historical_dependencies_across_projects_a
     .unwrap();
     change(&db,"task.create",json!({"parent":"pj-abcdef-4","record":{"id":"tsk-abcdef-2","title":"Approval","criteria":["Approved"]}})).await.unwrap();
     change(&db,"ticket.create",json!({"record":{"id":"tkt-abcdef-4","worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-2","title":"External approval","jobs":[
-        {"id":"job-abcdef-4","title":"Approve","criteria":["Reviewed"]}]}})).await.unwrap();
+        {"id":"job-abcdef-4","title":"Approve","criteria":["Reviewed"],"run":true}]}})).await.unwrap();
     ticket(&db, "tkt-abcdef-8", &["job-abcdef-9"], &[]).await;
     ticket(&db, "tkt-abcdef-5", &["job-abcdef-5"], &["tkt-abcdef-4"]).await;
     let snapshot = db
