@@ -214,6 +214,8 @@ pub struct Ticket {
     pub task_id: String,
     pub worker_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appended: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub knowledges: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -248,6 +250,8 @@ pub struct Job {
     pub id: String,
     pub title: String,
     pub criteria: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
     #[serde(default = "todo")]
@@ -423,6 +427,9 @@ impl Job {
         optional_text("result", &self.result)?;
         texts("artifacts", &self.artifacts, false)?;
         optional_text("resume", &self.resume)?;
+        if self.run == Some(false) && !self.runs.is_empty() {
+            return Err(rule("A Job with run=false cannot contain Runs"));
+        }
         for run in &self.runs {
             if matches!(self.status.as_str(), "completed" | "canceled") && run.result.is_none() {
                 return Err(rule("A terminal Job cannot have an open Run"));
@@ -540,7 +547,16 @@ impl Document {
     }
     /// Reads a supported TTJ document. Omitted arrays become empty arrays.
     pub fn parse(value: &Value) -> Result<Self> {
-        let document: Self = parse("TTJ document", value)?;
+        let mut document: Self = parse("TTJ document", value)?;
+        for job in document
+            .tickets
+            .iter_mut()
+            .flat_map(|ticket| &mut ticket.jobs)
+        {
+            if !job.runs.is_empty() && job.run.is_none() {
+                job.run = Some(true);
+            }
+        }
         document.validate()?;
         Ok(document)
     }

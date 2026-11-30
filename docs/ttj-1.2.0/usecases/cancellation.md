@@ -42,6 +42,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
       "jobs": [
         {
           "id": "job-8b9c0d1e-1",
+          "run": true,
           "title": "プレビュー用コンテナを起動する",
           "criteria": [
             "コンテナがRunning状態である"
@@ -59,6 +60,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
         },
         {
           "id": "job-8b9c0d1e-2",
+          "run": true,
           "title": "旧形式のデモ用シードデータを投入する",
           "criteria": [
             "シードデータが投入されている"
@@ -76,6 +78,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
         },
         {
           "id": "job-8b9c0d1e-3",
+          "run": true,
           "title": "プレビュー環境のヘルスチェックを実行する",
           "criteria": [
             "/healthz が 200 OK を返す"
@@ -129,6 +132,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
       "jobs": [
         {
           "id": "job-8b9c0d1e-4",
+          "run": true,
           "title": "CSVフォーマット仕様書を作成する",
           "criteria": [
             "docs/csv-spec.md が作成されている"
@@ -156,6 +160,7 @@ Ticket 内の特定の不要になった Job だけを `canceled` にして実�
       "jobs": [
         {
           "id": "job-8b9c0d1e-5",
+          "run": true,
           "title": "CSV出力バッチを実装する",
           "criteria": [
             "バッチ処理コードがビルドを通過する"

@@ -31,7 +31,7 @@ $task = Ttj task.create ($management + @{
 $ticket = Ttj ticket.create ($management + @{ record = @{
     task_id = $task.record.id; worker_id = $worker.record.id
     title = "Project名の更新と確認"
-    jobs = @(@{ title = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である") })
+    jobs = @(@{ title = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である"); run = $true })
 } })
 $jobId = $ticket.record.jobs[0].id
 
@@ -57,7 +57,7 @@ Ttj run.finish ($execution + @{ id = $run.record.id; revision = $run.revision; r
 foreach ($row in @($job, $task)) {
     $row = Ttj "$($row.kind).get" @{ id = $row.record.id }
     Ttj status.set ($management + @{
-        id = $row.record.id; revision = $row.revision; status = "completed"; criteria_met = $true
+        id = $row.record.id; revision = $row.revision; status = "completed"
         result = "project.getで名前がCLIサンプル（確認済み）であることを確認した"
     }) | Out-Null
 }

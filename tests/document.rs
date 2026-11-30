@@ -104,7 +104,7 @@ async fn seed(db: &Store) {
     }
 }
 fn ticket(id: &str, job: &str) -> Value {
-    json!({"record":{"id":id,"task_id":TASK,"worker_id":WORKER,"title":"Deliver ticket","exclusions":["Publishing"],"jobs":[{"id":job,"title":"Prepare","criteria":["Checked"],"instructions":"Verify output"}]}})
+    json!({"record":{"id":id,"task_id":TASK,"worker_id":WORKER,"title":"Deliver ticket","exclusions":["Publishing"],"jobs":[{"id":job,"title":"Prepare","criteria":["Checked"],"instructions":"Verify output","run":true}]}})
 }
 async fn start(db: &Store, job: &str, run: &str) -> ttjcore::Result<Value> {
     let row = get(db, "job", job).await;
@@ -462,9 +462,14 @@ async fn import_is_atomic_and_forbidden_fields_do_not_enter_storage() {
         p["record"][key] = json!([]);
         assert!(change(&db, "ticket.create", p).await.is_err());
     }
-    let empty = change(&db,"ticket.create",json!({"record":{"task_id":TASK,"worker_id":WORKER,"title":"No jobs yet","jobs":[],"status":"todo"}})).await.unwrap();
-    assert!(empty["record"].get("jobs").is_none());
-    assert_eq!(empty["record"]["status"], "todo");
+    let mut empty = json!({"record":{"task_id":TASK,"worker_id":WORKER,"title":"No jobs yet","jobs":[],"status":"todo"}});
+    for _ in 0..2 {
+        let error = change(&db, "ticket.create", empty.clone())
+            .await
+            .unwrap_err();
+        assert!(error.message.contains("at least one Job"));
+        empty["record"].as_object_mut().unwrap().remove("jobs");
+    }
     let value = db
         .call("document.export", json!({"project":PROJECT}))
         .await
@@ -506,7 +511,7 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
     .await
     .unwrap();
     let jobs: Vec<_> = (0..12)
-        .map(|n| json!({"title":format!("Job {n}"),"criteria":["Checked"]}))
+        .map(|n| json!({"title":format!("Job {n}"),"criteria":["Checked"],"run":true}))
         .collect();
     let record =
         json!({"worker_id":worker_id,"task_id":task["record"]["id"],"title":"Work","jobs":jobs});
@@ -573,15 +578,13 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
     );
     db.call("run.finish",json!({"actor":actor,"reason":"Attempt failed","id":run["record"]["id"],"revision":run["revision"],"result":"failed"})).await.unwrap();
     let job = get(&db, "job", job_id).await;
-    assert!(
-        db.call(
+    let retry = db
+        .call(
             "run.start",
-            json!({"actor":actor,"reason":"Retry","job":job_id,"revision":job["revision"]})
+            json!({"actor":actor,"job":job_id,"revision":job["revision"]}),
         )
         .await
-        .is_err()
-    );
-    let retry = db.call("run.start",json!({"actor":actor,"reason":"Retry","job":job_id,"revision":job["revision"],"safety":"Previous execution stopped"})).await.unwrap();
+        .unwrap();
     assert_eq!(
         ttjcore::document::sequence(retry["value"]["run"]["record"]["id"].as_str().unwrap())
             .unwrap()

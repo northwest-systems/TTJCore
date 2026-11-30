@@ -65,6 +65,7 @@
       "jobs": [
         {
           "id": "job-3c4d5e6f-2",
+          "run": true,
           "title": "改訂版スキーマ定義SQLを作成し検証する",
           "criteria": [
             "db/schema-v2.sql が作成され構文検証を通過している"
@@ -136,6 +137,7 @@
       "jobs": [
         {
           "id": "job-3c4d5e6f-2",
+          "run": true,
           "title": "改訂版スキーマ定義SQLを作成し検証する",
           "criteria": [
             "db/schema-v2.sql が作成され構文検証を通過している"

@@ -31,6 +31,35 @@ impl Drop for StartupLock {
     }
 }
 
+pub async fn migrate(home: &Path) -> std::result::Result<(bool, bool), String> {
+    ipc::prepare_home(home).map_err(|error| error.to_string())?;
+    let home = profile::absolute(home).map_err(|error| error.to_string())?;
+    let settings = Settings::read(&home, false).map_err(|error| error.to_string())?;
+    let lock_path = home.join("startup.lock");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock_path)
+        .map_err(|error| format!("Cannot lock Core profile for migration: {error}"))?;
+    let _lock = StartupLock(lock_path);
+    let was_running = ipc::running_settings(&home).await.is_some();
+    let store = settings
+        .connect(true)
+        .await
+        .map_err(|error| error.message)?;
+    let (transaction, migrated) = crate::migration::prepare(&store.db)
+        .await
+        .map_err(|error| error.message)?;
+    if was_running {
+        ipc::stop(&home).await.map_err(|error| error.to_string())?;
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((migrated, was_running))
+}
+
 #[cfg(windows)]
 fn uninherit_launcher_stdio() -> io::Result<()> {
     use std::ffi::c_void;

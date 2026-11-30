@@ -52,7 +52,7 @@ async fn seed(db: &Store, detail: &str) -> Value {
     let create = json!({"operation":"task-create","parent":"pj-abcdef-1","record":{"id":"tsk-abcdef-1","title":"Publish example","criteria":["Published"]}});
     change(db, "task.create", create.clone()).await.unwrap();
     change(db,"ticket.create",json!({"operation":"ticket-create","record":{"id":"tkt-abcdef-1","worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-1","title":"Prepare example","jobs":[
-        {"id":"job-abcdef-1","title":"Check example","criteria":["Checked"],"instructions":detail}]}})).await.unwrap();
+        {"id":"job-abcdef-1","title":"Check example","criteria":["Checked"],"instructions":detail,"run":true}]}})).await.unwrap();
     change(db,"knowledge.create",json!({"parent":"pj-abcdef-1","record":{"id":"knowledge","content":"Durable project knowledge"}})).await.unwrap();
     create
 }

@@ -291,7 +291,7 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
         "workers":[{"id":"wkr-abcdef-1","name":"Operator"}],
 
         "project":{"id":"pj-abcdef-1","name":"CLI files","knowledges":[{"id":"file-knowledge","content":"File context. Reason: verified requirement."}],"tasks":[{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"],"handoff":{"notes":["Check publication"]}}]},
-        "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","title":"Prepare","knowledges":["file-knowledge"],"exclusions":["Publish"],"jobs":[{"id":"job-abcdef-1","title":"Draft","criteria":["Checked"]}]}]
+        "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","title":"Prepare","knowledges":["file-knowledge"],"exclusions":["Publish"],"jobs":[{"id":"job-abcdef-1","title":"Draft","criteria":["Checked"],"run":true}]}]
     })).unwrap();
     let source = first.0.join("source.json");
     document.write(&source).unwrap();

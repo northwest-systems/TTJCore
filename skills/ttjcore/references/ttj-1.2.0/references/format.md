@@ -21,8 +21,8 @@ Task に tickets・jobs・project をネストしない。Job・Run に親 ID �
 | Worker | id, name | — |
 | Project | id, name | knowledges, tasks |
 | Task | id, title, criteria | status, deadline, resume, handoffs, knowledges |
-| Ticket | id, task_id, worker_id, title | jobs, exclusions, status, depends, refs, knowledges, artifacts, resume。canceled の場合は cancel_reason |
-| Job | id, title, criteria | instructions, status, result, artifacts, resume, runs |
+| Ticket | id, task_id, worker_id, title。作成時は jobs を1件以上 | appended, exclusions, status, depends, refs, knowledges, artifacts, resume。canceled の場合は cancel_reason |
+| Job | id, title, criteria | instructions, status, result, artifacts, resume, run, runs |
 | Run | id, started | ended, result, wait |
 | Knowledge | id, content | status, supersedes |
 
