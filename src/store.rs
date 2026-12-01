@@ -18,24 +18,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 pub struct Store {
     pub db: DatabaseConnection,
     changes: tokio::sync::broadcast::Sender<i64>,
-    management_actors: BTreeSet<String>,
 }
 impl Store {
     pub async fn connect(url: &str, initialize: bool) -> Result<Self> {
-        let actors = match std::env::var("TTJCORE_MANAGEMENT_ACTORS") {
-            Ok(value) => serde_json::from_str(&value)
-                .map_err(|_| invalid("TTJCORE_MANAGEMENT_ACTORS must be a JSON string array"))?,
-            Err(std::env::VarError::NotPresent) => vec![],
-            Err(_) => return Err(invalid("Invalid TTJCORE_MANAGEMENT_ACTORS")),
-        };
-        Self::connect_with_actors(url, initialize, actors).await
-    }
-
-    pub(crate) async fn connect_with_actors(
-        url: &str,
-        initialize: bool,
-        actors: Vec<String>,
-    ) -> Result<Self> {
         if !url.starts_with("sqlite:")
             && !url.starts_with("postgres://")
             && !url.starts_with("postgresql://")
@@ -73,25 +58,7 @@ impl Store {
             return Err(rule("Unsupported database protocol"));
         }
         let (changes, _) = tokio::sync::broadcast::channel(64);
-        Self {
-            db,
-            changes,
-            management_actors: BTreeSet::new(),
-        }
-        .with_management_actors(actors)
-    }
-    /// Grants management operations to externally authenticated audit principals.
-    /// A server must configure these principals; no manager is granted by default.
-    pub fn with_management_actors(
-        mut self,
-        actors: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Result<Self> {
-        let actors: BTreeSet<String> = actors.into_iter().map(Into::into).collect();
-        if actors.iter().any(|actor| actor.trim().is_empty()) {
-            return Err(invalid("Management principals must be non-empty"));
-        }
-        self.management_actors = actors;
-        Ok(self)
+        Ok(Self { db, changes })
     }
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
         if !params.is_object() {
@@ -186,7 +153,6 @@ impl Store {
             reserved_ids,
             changes: vec![],
             actor: actor.clone(),
-            management_actors: self.management_actors.clone(),
             reason,
             now: now.clone(),
         };
@@ -451,7 +417,6 @@ fn read(
         reserved_ids: BTreeSet::new(),
         changes: vec![],
         actor: vec![],
-        management_actors: BTreeSet::new(),
         reason: String::new(),
         now: String::new(),
     };
@@ -710,7 +675,7 @@ pub fn discover() -> Value {
             "title":"Non-empty string",
             "run":"Set true at Job creation to allow Run execution",
             "criteria":"Non-empty array of non-empty strings",
-            "actor":"Management actor identifiers, or [worker_id] for Run execution",
+            "actor":"Audit actor identifiers, or [worker_id] for Ticket and Job execution",
             "depends":"Array of Ticket IDs",
             "knowledges":"Knowledge IDs stored in the same Project; Ticket references alone supply work context",
             "handoffs":"Volatile Task Handoff array; legacy handoff object remains readable",
@@ -727,7 +692,6 @@ pub fn discover() -> Value {
             "fields":{"summary":"Short string for cards","icon":"User-defined icon key"},
             "write":"Optional display object on create/update; inline Job definitions may include display"},
         "mutation_options":{
-        "mode":"execution (assigned Worker; Run is optional), or management (requires a configured principal)",
         "reason":"History text; required for Task/Job cancellation, Ticket dependency changes, and retiring Knowledge without a replacement",
         "operation":"Caller-generated unique id for safe retries; generated when omitted",
         "revision":"Revision returned by the latest read; required for updates/deletes",

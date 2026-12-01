@@ -4,12 +4,7 @@ async fn db() -> Store {
     connect("sqlite::memory:", true).await.unwrap()
 }
 async fn change(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
-    if method.starts_with("run.") || p.get("run").is_some() {
-        p["actor"] = json!(["wkr-abcdef-1"]);
-    } else {
-        p["actor"] = json!(["owner"]);
-        p["mode"] = json!("management");
-    }
+    p["actor"] = json!(["wkr-abcdef-1"]);
     p["reason"] = json!("Contract test");
     db.call(method, p).await
 }
@@ -904,7 +899,5 @@ async fn snapshot_resolves_current_and_historical_dependencies_across_projects_a
 }
 
 async fn connect(url: &str, initialize: bool) -> ttjcore::Result<Store> {
-    Store::connect(url, initialize)
-        .await?
-        .with_management_actors(["owner"])
+    Store::connect(url, initialize).await
 }

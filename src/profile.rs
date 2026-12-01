@@ -49,13 +49,12 @@ pub(crate) fn absolute(home: &Path) -> io::Result<PathBuf> {
 struct SavedSettings {
     sqlite_file: Option<String>,
     database_url: Option<String>,
-    #[serde(default)]
-    management_actors: Vec<String>,
+    #[serde(rename = "management_actors")]
+    _obsolete_actors: Option<serde_json::Value>,
 }
 
 pub(crate) struct Settings {
     database_url: String,
-    actors: Vec<String>,
     pub saved: bool,
 }
 
@@ -74,7 +73,7 @@ impl Settings {
             }
             Err(_) => return Err(io::Error::other("Cannot read profile config.json")),
         };
-        let (database_url, mut actors, saved) = match saved {
+        let (database_url, saved) = match saved {
             Some(config) => {
                 let url = match (config.sqlite_file, config.database_url) {
                     (None, None) => sqlite_url(home, "core.sqlite")?,
@@ -90,42 +89,28 @@ impl Settings {
                         ));
                     }
                 };
-                (url, config.management_actors, true)
+                (url, true)
             }
             None => {
                 let url = match env_setting("TTJCORE_DATABASE_URL")? {
                     Some(url) => url,
                     None => sqlite_url(home, "core.sqlite")?,
                 };
-                let actors = match env_setting("TTJCORE_MANAGEMENT_ACTORS")? {
-                    Some(value) => serde_json::from_str(&value).map_err(|_| {
-                        io::Error::other("TTJCORE_MANAGEMENT_ACTORS must be a JSON string array")
-                    })?,
-                    None => vec![],
-                };
-                (url, actors, false)
+                (url, false)
             }
         };
-        if actors.iter().any(|actor| actor.trim().is_empty()) {
-            return Err(io::Error::other("Management principals must be non-empty"));
-        }
-        actors.sort_unstable();
-        actors.dedup();
         Ok(Self {
             database_url,
-            actors,
             saved,
         })
     }
 
     pub fn fingerprint(&self) -> [u8; 32] {
-        let data = serde_json::to_vec(&(&self.database_url, &self.actors))
-            .expect("strings serialize to JSON");
-        Sha256::digest(data).into()
+        Sha256::digest(self.database_url.as_bytes()).into()
     }
 
     pub async fn connect(self, initialize: bool) -> crate::Result<crate::store::Store> {
-        crate::store::Store::connect_with_actors(&self.database_url, initialize, self.actors).await
+        crate::store::Store::connect(&self.database_url, initialize).await
     }
 }
 

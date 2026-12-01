@@ -12,11 +12,7 @@ const R: &str = "run-common-1";
 const W: &str = "wkr-common-1";
 
 async fn database() -> Store {
-    Store::connect("sqlite::memory:", true)
-        .await
-        .unwrap()
-        .with_management_actors(["owner"])
-        .unwrap()
+    Store::connect("sqlite::memory:", true).await.unwrap()
 }
 async fn get(db: &Store, kind: &str, id: &str) -> Value {
     db.call(&format!("{kind}.get"), json!({"id":id}))
@@ -28,8 +24,7 @@ async fn call(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> 
     db.call(method, p).await.map(|v| v["value"].clone())
 }
 async fn admin(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
-    p["mode"] = json!("management");
-    p["actor"] = json!(["owner"]);
+    p["actor"] = json!([W]);
     call(db, method, p).await
 }
 async fn execution(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
@@ -169,7 +164,7 @@ async fn started_task_title_and_criteria_can_change_without_a_reason() {
     let task = db
         .call(
             "task.update",
-            json!({"actor":["owner"],"mode":"management","id":T,"revision":get(&db,"task",T).await["revision"],"patch":{"title":"Deliver the verified result"}}),
+            json!({"actor":["owner"],"id":T,"revision":get(&db,"task",T).await["revision"],"patch":{"title":"Deliver the verified result"}}),
         )
         .await
         .unwrap();
@@ -181,7 +176,7 @@ async fn started_task_title_and_criteria_can_change_without_a_reason() {
     let updated = db
         .call(
             "task.update",
-            json!({"actor":["owner"],"mode":"management","id":T,"revision":task["value"]["revision"],"patch":{"criteria":criteria}}),
+            json!({"actor":["owner"],"id":T,"revision":task["value"]["revision"],"patch":{"criteria":criteria}}),
         )
         .await
         .unwrap();
@@ -230,11 +225,7 @@ async fn worker_continues_existing_work_after_reconnecting() {
         "sqlite://{}?mode=rwc",
         directory.join("test.sqlite").display()
     );
-    let db = Store::connect(&url, true)
-        .await
-        .unwrap()
-        .with_management_actors(["owner"])
-        .unwrap();
+    let db = Store::connect(&url, true).await.unwrap();
     seed(&db, &[J, K]).await;
     for (id, status) in [(J, "doing"), (J, "completed"), (K, "doing")] {
         execution(
@@ -706,6 +697,45 @@ async fn knowledge_corrections_keep_history_and_superseded_versions_are_immutabl
     );
 }
 #[tokio::test]
+async fn worker_updates_its_handoffs_without_overwriting_another_ticket() {
+    let db = database().await;
+    seed(&db, &[J]).await;
+    admin(&db, "ticket.create", ticket(B, &[K])).await.unwrap();
+    let inbound = json!({"current_ticket_id":B,"target_ticket_id":A,"context":"Incoming"});
+    admin(
+        &db,
+        "task.update",
+        json!({"id":T,"revision":get(&db,"task",T).await["revision"],
+        "patch":{"handoffs":[inbound]}}),
+    )
+    .await
+    .unwrap();
+    let mut update = json!({"id":T,"revision":get(&db,"task",T).await["revision"],"ticket_id":A,
+        "patch":{"handoffs":[{"current_job_id":J,"context":"Continue here"}]}});
+    let mut foreign = update.clone();
+    foreign["actor"] = json!(["wkr-common-99"]);
+    assert!(call(&db, "task.update", foreign).await.is_err());
+    let mut forged = update.clone();
+    forged["patch"]["handoffs"][0]["current_ticket_id"] = json!(B);
+    assert!(execution(&db, "task.update", forged).await.is_err());
+    execution(&db, "task.update", update.clone()).await.unwrap();
+    let stored = get(&db, "task", T).await;
+    assert_eq!(stored["record"]["handoffs"][0], inbound);
+    assert_eq!(stored["record"]["handoffs"][1]["worker_id"], W);
+    assert_eq!(stored["record"]["handoffs"][1]["context"], "Continue here");
+    update["revision"] = stored["revision"].clone();
+    update["patch"]["handoffs"] = json!([]);
+    update["removed_handoffs"] = json!([inbound]);
+    execution(&db, "task.update", update).await.unwrap();
+    assert_eq!(
+        get(&db, "task", T).await["record"]["handoffs"],
+        json!([
+            {"current_ticket_id":B,"context":"Incoming"}
+        ])
+    );
+}
+
+#[tokio::test]
 async fn execution_handoff_matches_its_ticket_job_and_worker() {
     let db = database().await;
     seed(&db, &[J, K]).await;
@@ -960,7 +990,7 @@ async fn exports_reject_open_stop_requests_until_the_run_is_closed() {
 }
 
 #[tokio::test]
-async fn work_changes_require_live_execution_or_explicit_authorized_management() {
+async fn task_operations_need_no_role_and_work_updates_check_current_execution() {
     let db = database().await;
     seed(&db, &[J]).await;
     start(&db, J, R).await.unwrap();
@@ -985,7 +1015,6 @@ async fn work_changes_require_live_execution_or_explicit_authorized_management()
     let p =
         json!({"id":J,"revision":get(&db,"job",J).await["revision"],"patch":{"result":"passed"}});
     let mut unknown = p.clone();
-    unknown["mode"] = json!("management");
     unknown["actor"] = json!(["stranger"]);
     assert!(call(&db, "job.update", unknown).await.is_err());
     admin(&db, "job.update", p).await.unwrap();
@@ -1003,17 +1032,8 @@ async fn work_changes_require_live_execution_or_explicit_authorized_management()
         let p = json!({"id":id,"revision":get(&db,kind,id).await["revision"],"run":R,"patch":patch,"status":"doing","resolved":true});
         assert!(admin(&db, method, p).await.is_err());
     }
-    let no_grant = Store::connect("sqlite::memory:", true)
-        .await
-        .unwrap()
-        .with_management_actors(std::iter::empty::<String>())
-        .unwrap();
-    seed(&no_grant, &[J]).await;
-    assert!(
-        state(&no_grant, "job", J, "canceled", json!({}))
-            .await
-            .is_err()
-    );
+    state(&db, "task", T, "paused", json!({})).await.unwrap();
+    assert_eq!(get(&db, "task", T).await["record"]["status"], "paused");
     assert_eq!(get(&db, "run", R).await["record"]["result"], "succeeded");
     assert_eq!(
         db.call("run.list", json!({"parent":J})).await.unwrap()["items"]
@@ -1085,7 +1105,6 @@ async fn late_evidence_resolves_only_the_named_wait_and_transitions_atomically()
     }
     let mut p = evidence(&db, "doing").await;
     p["actor"] = json!(["outsider"]);
-    p["mode"] = json!("management");
     assert!(call(&db, "job.accept_evidence", p).await.is_err());
     let mut p = evidence(&db, "doing").await;
     p["actor"] = json!(["wkr-common-99"]);
