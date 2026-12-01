@@ -635,6 +635,33 @@ impl Engine {
         self.reconcile()?;
         Ok(self.record_view(&self.get(&id)?))
     }
+    fn create_one_shot(&mut self, p: &Value) -> Result<Value> {
+        Self::without_run(p)?;
+        let worker_id = match (p.get("worker_id"), p.get("worker_name")) {
+            (Some(_), None) => text(p, "worker_id")?,
+            (None, Some(_)) => {
+                let worker = self.create(
+                    "worker",
+                    &json!({"record":{"name":text(p, "worker_name")?}}),
+                )?;
+                text(&worker["record"], "id")?
+            }
+            _ => return Err(invalid("Specify either worker_id or worker_name")),
+        };
+        let task = self.create("task", p)?;
+        let record = &task["record"];
+        let ticket = self.create(
+            "ticket",
+            &json!({"record":{
+                "task_id":record["id"],
+                "worker_id":worker_id,
+                "title":record["title"],
+                "jobs":[{"title":record["title"],"criteria":record["criteria"]}]
+            }}),
+        )?;
+        Ok(json!({"task":task,"ticket":ticket}))
+    }
+
     fn prepare_jobs(
         &self,
         value: &Value,
@@ -2013,6 +2040,7 @@ impl Engine {
                 self.import(p)
             }
             "job.create" => self.append_jobs(p),
+            "task.create_one_shot" => self.create_one_shot(p),
             "job.accept_evidence" => self.accept_evidence(p),
             "task.purge" => self.purge_task(p),
             "status.set" => self.set_status(p),

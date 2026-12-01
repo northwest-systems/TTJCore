@@ -386,7 +386,10 @@ impl Store {
 }
 
 fn is_mutation(method: &str) -> bool {
-    if matches!(method, "task.purge" | "document.import") {
+    if matches!(
+        method,
+        "task.purge" | "task.create_one_shot" | "document.import"
+    ) {
         return true;
     }
     if matches!(
@@ -644,6 +647,7 @@ pub fn discover() -> Value {
     }
     methods.extend([
         json!({"name":"job.create","mutates":true,"required":["actor","parent","revision","jobs"],"optional":["operation"],"description":"Append one or more ordered Jobs atomically to a non-terminal Ticket; one append operation per Ticket"}),
+        json!({"name":"task.create_one_shot","mutates":true,"required":["actor","parent","record"],"optional":["worker_id","worker_name","operation"],"description":"Create a Task, its Ticket and one Job atomically; specify either worker_id or worker_name"}),
         json!({"name":"job.accept_evidence","mutates":true,"required":["actor","id","revision","evidence_run","run_revision","evidence","status"]}),
         json!({"name":"document.export","mutates":false,"required":[],"optional":["project","tickets"]}),
         json!({"name":"document.import","mutates":true,"required":["actor","documents"]}),
