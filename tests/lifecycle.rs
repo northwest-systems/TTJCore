@@ -697,6 +697,51 @@ async fn knowledge_corrections_keep_history_and_superseded_versions_are_immutabl
     );
 }
 #[tokio::test]
+async fn one_shot_creates_one_job_atomically_and_replays_the_result() {
+    let db = database().await;
+    seed(&db, &[J]).await;
+    let before = snapshot(&db).await;
+    let mut params = json!({
+        "parent":P, "worker_id":"wkr-missing-1", "operation":"one-shot-test",
+        "record":{"title":"Check release","criteria":["Release responds"],"deadline":"2026-12-02T12:00:00Z"}
+    });
+    assert!(
+        admin(&db, "task.create_one_shot", params.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(snapshot(&db).await, before);
+    let mut with_worker = params.clone();
+    with_worker.as_object_mut().unwrap().remove("worker_id");
+    with_worker["worker_name"] = json!("New Worker");
+    with_worker["record"]["criteria"] = json!([]);
+    assert!(
+        admin(&db, "task.create_one_shot", with_worker)
+            .await
+            .is_err()
+    );
+    assert_eq!(snapshot(&db).await, before);
+
+    params["worker_id"] = json!(W);
+    let created = admin(&db, "task.create_one_shot", params.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        admin(&db, "task.create_one_shot", params).await.unwrap(),
+        created
+    );
+    let task = &created["task"]["record"];
+    let ticket = &created["ticket"]["record"];
+    let jobs = ticket["jobs"].as_array().unwrap();
+    assert_eq!(ticket["task_id"], task["id"]);
+    assert_eq!(ticket["worker_id"], W);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0]["title"], task["title"]);
+    assert_eq!(jobs[0]["criteria"], task["criteria"]);
+    assert_eq!(jobs[0]["status"], "todo");
+}
+
+#[tokio::test]
 async fn worker_updates_its_handoffs_without_overwriting_another_ticket() {
     let db = database().await;
     seed(&db, &[J]).await;
