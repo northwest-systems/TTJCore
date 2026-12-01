@@ -7,7 +7,7 @@
 
 ## 概要
 
-[TTJ 1.2.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・WorkerとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.1です。
+[TTJ 1.2.0](https://github.com/northwest-systems/TTJ)に従い、Project・Task・Ticket・Job・Run・WorkerとProjectのKnowledgeを管理するRust製CLIです。UIは自由に実装でき、CLI・JSON-RPCでCoreに接続します。バージョンは0.2.2です。
 
 SQLiteを標準とし、SeaORMを介して任意のPostgreSQLへ切り替えられます。変更・履歴・再送結果を同じtransactionで保存します。CoreはTCPポートを開かず、Windowsではnamed pipe、Linux・macOSではUnix domain socketを使用します。
 
