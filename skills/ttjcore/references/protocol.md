@@ -117,6 +117,8 @@ record wrapperには`kind, record, revision, deleted, started, active, constrain
 
 `ticket.snapshot` の従来の `result.knowledge` と `result.task.record.handoff`・`handoffs` は `result.context` に置き換わります。管理用のレコードは `knowledge.get`・`knowledge.list` や `task.get` で確認できます。
 
+担当 Worker が申し送りを編集するには、`task.update` に Task の `id`・`revision`、`ticket_id`、自分のチケットの申し送りだけを含む `patch.handoffs` を渡します。別チケットの申し送りは保持されます。
+
 Knowledge 本体は `Project.knowledges[]` に保管します。Ticket は `knowledges[]` に同じ Project の Knowledge ID を保持し、`ticket.create` または `ticket.update` の `patch.knowledges` で参照を指定します。空配列で解除できます。Knowledge 自身は適用先参照を持ちません。Task の `knowledges[]` は保管・管理用で、配下 Ticket へ継承しません。
 
 Ticket 作成時は存在する Worker の worker_id を必須指定します。作成時の担当 Worker と既存 Job の順序を保持します。
@@ -143,9 +145,9 @@ Ticketの作成paramsの例:
 
 変更には actor が必要です。reason を指定すると履歴に残ります。担当 Worker の actor は [worker_id] です。Ticket・Job は Run なしでも更新でき、run を渡す場合は現在の有効 Run を検証します。担当外 Worker や閉じた Run の更新を拒否します。
 
-管理経路では `mode:"management"` を明示し、操作ごとに許可された主体を `actor` に1件指定します。許可主体は Core 起動時の `TTJCORE_MANAGEMENT_ACTORS`（JSON 文字列配列）で設定し、既定では管理権限を付与しません。例えば PowerShell では `$env:TTJCORE_MANAGEMENT_ACTORS = '["operator-a","operator-b"]'` を設定して Core を起動します。設定変更時はCoreを再起動します。ライブラリでは`Store::with_management_actors`で同じ許可主体を設定できます。認証は規格どおり外部環境の責務で、Core profileのIPC credentialは信頼された呼び出し元だけに渡し、gatewayは認証済み主体をactorへ対応付けます。modeや任意のactor名の指定だけでは管理権限を得られません。管理経路では実行元を表す`run`を受け付けません。
+Coreプロファイルへの接続認証で操作を受け付け、`actor` を履歴に記録します。呼び出し元が共用の場合は、外部環境で認証済み主体を `actor` へ対応付けます。
 
-Task の範囲・期限、Ticket の depends の変更と document.import は管理経路を使います。task.purge は reason を省略でき、削除操作として自動記録します。再送には同じ operation と request を指定し、同じ結果を返します。内容が異なる再送と、物理削除後に失効した操作は conflict になります。
+Task の範囲・期限、Ticket の depends の変更と document.import に `run` は指定できません。task.purge は reason を省略でき、削除操作として自動記録します。再送には同じ operation と request を指定し、同じ結果を返します。内容が異なる再送と、物理削除後に失効した操作は conflict になります。
 
 update・delete・status.set・Runの操作は直前のgetまたはsnapshotからrevisionを取得してください。conflict時は最新のrecordを読み、変更内容を判断し直します。
 
@@ -191,7 +193,7 @@ Job・Task の達成条件を満たしたら、`status.set` で `completed` を�
 | release:true | pausedを解除する際に指定 |
 | resolved:true | waiting・blockedの原因を解消したことを確認して指定 |
 | result | Job・Task の完了時に任意で記録する結果 |
-| mode: execution（省略可） | Run の有無にかかわらず担当 Worker が Ticket・Job を更新する。actor は [worker_id]。Task の最終確定は認可された主体が管理経路で行う |
+| 担当 Worker | Run の有無にかかわらず Ticket・Job を更新する。actor は [worker_id]。Task の最終確定は Core に認証済みの呼び出し元が行う |
 | run | mode: execution で使う有効な Run。終了・失効した Run は使用不可 |
 | retry_of | 再試行の元になった同じ Job の終了済み Run。任意 |
 
@@ -201,7 +203,7 @@ CoreはRunとDB内の更新権を管理します。外部processの起動・監�
 
 ## 終了後の外部証拠
 
-`job.accept_evidence`は実行終了後に届く承認などを取り込む専用経路です。`id, revision`は現在Job、`evidence_run, run_revision`はそのJobの閉じたRunを指します。`evidence`に待機条件・成果との照合内容を記録し、未解決waitがあれば`wait_met:true`を必須とします。`status`は`doing`・`todo`・`completed`です。判定結果を記録する場合は `result` を指定できます。担当 Worker（actor は [worker_id]）または許可された管理主体（mode=management）のみが使えます。管理経路にあるrun禁止は、この専用経路でも維持します。evidence_runは証拠の対象参照であり、旧Runによる実行権ではありません。
+`job.accept_evidence`は実行終了後に届く承認などを取り込む専用経路です。`id, revision`は現在Job、`evidence_run, run_revision`はそのJobの閉じたRunを指します。`evidence`に待機条件・成果との照合内容を記録し、未解決waitがあれば`wait_met:true`を必須とします。`status`は`doing`・`todo`・`completed`です。判定結果を記録する場合は `result` を指定できます。担当 Worker（actor は [worker_id]）が使えます。実行中の `run` は指定できません。evidence_runは証拠の対象参照であり、旧Runによる実行権ではありません。
 
 対象Ticketがpaused・blocked・終端、親Taskがpaused・終端、現在Jobがwaiting/doing以外、または有効Runが残る場合は取り込みを拒否します。照合済みのRun.wait.resolvedとJobの待機解除・完了、Ticketの集約、監査記録を同じtransactionで確定します。どのガードに失敗しても一切変更しません。Runのresult・endedは変更せず、終了済みRunの一般更新も引き続き拒否します。解決したwaitは依存グラフから外し、正式な履歴として保持します。
 
@@ -209,7 +211,7 @@ CoreはRunとDB内の更新権を管理します。外部processの起動・監�
 
 新規エクスポートの文書は `TTJ/1.2.0` です。文書・DB は現行のフィールド形式で用意します。旧 Task・Ticket・Job の `objective` は `title` へ手動で移してください。Knowledge の旧 `basis` と `applies_to` も手動で移行します。1.2.0 で追加したレコードやフィールドを利用するには、それらに対応したクライアントを使います。
 
-`document.export`はoptionalの`project`（Project ID）または`tickets`（Ticket ID配列）で絞り、規格の4キーだけを持つTTJ文書を返します。単一Projectとルートtickets、その担当Workerを含めます。`document.import`には`mode:"management", actor, documents`を指定し、documentsにTTJ文書の配列を渡します。分割ファイルを結合して検証し、全レコードと履歴を一括保存します。既存の同一Workerは共有でき、ほかの既存IDの上書きは拒否します。Ticketファイルだけを追加する場合は対応Task・Workerを先に登録してください。
+`document.export`はoptionalの`project`（Project ID）または`tickets`（Ticket ID配列）で絞り、規格の4キーだけを持つTTJ文書を返します。単一Projectとルートtickets、その担当Workerを含めます。`document.import`には`actor, documents`を指定し、documentsにTTJ文書の配列を渡します。分割ファイルを結合して検証し、全レコードと履歴を一括保存します。既存の同一Workerは共有でき、ほかの既存IDの上書きは拒否します。Ticketファイルだけを追加する場合は対応Task・Workerを先に登録してください。
 
 ```sh
 ttjcore export <project-id> --file combined.json
@@ -262,7 +264,7 @@ eventの種類は`record.created`・`record.updated`・`record.deleted`・`statu
 create・updateのトップレベルにdisplayを指定できます。summaryはカードの概要、iconは任意のicon keyです。ticket.createの各Job定義にもdisplay.iconを指定できます。TTJのrecord本体から分離して保存し、wrapperのdisplayと履歴に返します。
 
 ```json
-{"mode":"management","actor":["operator"],"reason":"summaryを更新する","operation":"example-display-update","id":"<ticket-id>","revision":1,"patch":{},"display":{"summary":"案内を確認する"}}
+{"actor":["<worker-id>"],"reason":"summaryを更新する","operation":"example-display-update","id":"<ticket-id>","revision":1,"patch":{},"display":{"summary":"案内を確認する"}}
 ```
 
 ## Error

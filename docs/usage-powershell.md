@@ -3,10 +3,9 @@
 TTJ 1.2.0対応の`ttjcore`をPATHに置き、新しいPowerShell 7で順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
 
 ```powershell
-# サンプル専用のSQLiteと管理主体を使ってCoreを起動する
+# サンプル専用のSQLiteを使ってCoreを起動する
 $sampleHome = Join-Path ([IO.Path]::GetTempPath()) ("ttj-sample-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 Remove-Item Env:TTJCORE_DATABASE_URL -ErrorAction SilentlyContinue
-$env:TTJCORE_MANAGEMENT_ACTORS = '["sample-owner"]'
 ttjcore --home $sampleHome ensure
 
 # JSON変換と応答の取り出しだけを補助関数にまとめる
@@ -17,18 +16,18 @@ function Ttj($method, $params) {
     $result = ($wire | ConvertFrom-Json).result
     if ($result.PSObject.Properties["value"]) { $result.value } else { $result }
 }
-$management = @{ mode = "management"; actor = @("sample-owner"); reason = "サンプル操作" }
+$audit = @{ actor = @("sample-owner"); reason = "サンプル操作" }
 
 # 作業担当のWorkerを登録する
-$worker = Ttj worker.create ($management + @{ record = @{ name = "サンプル担当者" } })
+$worker = Ttj worker.create ($audit + @{ record = @{ name = "サンプル担当者" } })
 
 # Project・目標のTask・担当WorkerとJobを固定したTicketを作成する
-$project = Ttj project.create ($management + @{ record = @{ name = "CLIサンプル" } })
-$task = Ttj task.create ($management + @{
+$project = Ttj project.create ($audit + @{ record = @{ name = "CLIサンプル" } })
+$task = Ttj task.create ($audit + @{
     parent = $project.record.id
     record = @{ title = "Project名を変更して確認する"; criteria = @("変更後の名前を取得できる") }
 })
-$ticket = Ttj ticket.create ($management + @{ record = @{
+$ticket = Ttj ticket.create ($audit + @{ record = @{
     task_id = $task.record.id; worker_id = $worker.record.id
     title = "Project名の更新と確認"
     jobs = @(@{ title = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である"); run = $true })
@@ -42,7 +41,7 @@ $run = (Ttj run.start ($execution + @{ job = $jobId; revision = $job.revision })
 
 # 最新revisionでProject名を更新し、取得結果を検証する
 $project = Ttj project.get @{ id = $project.record.id }
-$project = Ttj project.update ($management + @{
+$project = Ttj project.update ($audit + @{
     id = $project.record.id; revision = $project.revision; patch = @{ name = "CLIサンプル（確認済み）" }
 })
 $project = Ttj project.get @{ id = $project.record.id }
@@ -53,10 +52,11 @@ $project.record | Select-Object id, name | Format-Table -AutoSize
 $run = Ttj run.get @{ id = $run.record.id }
 Ttj run.finish ($execution + @{ id = $run.record.id; revision = $run.revision; result = "succeeded" }) | Out-Null
 
-# 管理主体がJob→Taskの順に完了を確定する。TicketはJob完了時に自動で完了する
+# Job→Taskの順に完了を確定する。TicketはJob完了時に自動で完了する
 foreach ($row in @($job, $task)) {
     $row = Ttj "$($row.kind).get" @{ id = $row.record.id }
-    Ttj status.set ($management + @{
+    $principal = if ($row.kind -eq "job") { $execution } else { $audit }
+    Ttj status.set ($principal + @{
         id = $row.record.id; revision = $row.revision; status = "completed"
         result = "project.getで名前がCLIサンプル（確認済み）であることを確認した"
     }) | Out-Null

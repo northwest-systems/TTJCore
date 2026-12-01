@@ -68,14 +68,7 @@ fn bundled_json_examples_match_the_document_schema() {
 }
 
 async fn change(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
-    p["actor"] = if method.starts_with("run.") || p.get("run").is_some() {
-        json!([WORKER])
-    } else {
-        json!(["owner"])
-    };
-    if !method.starts_with("run.") && p.get("run").is_none() {
-        p["mode"] = json!("management");
-    }
+    p["actor"] = json!([WORKER]);
     p["reason"] = json!("Verified operation");
     db.call(method, p).await.map(|v| v["value"].clone())
 }
@@ -662,7 +655,5 @@ async fn concurrent_reverse_waits_cannot_both_commit_and_static_edges_also_count
 }
 
 async fn connect(url: &str, initialize: bool) -> ttjcore::Result<Store> {
-    Store::connect(url, initialize)
-        .await?
-        .with_management_actors(["owner"])
+    Store::connect(url, initialize).await
 }

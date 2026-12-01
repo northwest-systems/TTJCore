@@ -6,12 +6,7 @@ use ttjcore::{
 };
 
 async fn change(db: &Store, method: &str, mut params: Value) -> ttjcore::Result<Value> {
-    if method.starts_with("run.") {
-        params["actor"] = json!(["wkr-abcdef-1"]);
-    } else {
-        params["actor"] = json!(["owner"]);
-        params["mode"] = json!("management");
-    }
+    params["actor"] = json!(["wkr-abcdef-1"]);
     if method != "task.purge" {
         params["reason"] = json!("Fixture operation");
     }
@@ -324,7 +319,5 @@ async fn purge_requires_a_terminal_task_rejects_references_and_keeps_historical_
 }
 
 async fn connect(url: &str, initialize: bool) -> ttjcore::Result<Store> {
-    Store::connect(url, initialize)
-        .await?
-        .with_management_actors(["owner"])
+    Store::connect(url, initialize).await
 }

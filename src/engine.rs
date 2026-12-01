@@ -71,7 +71,6 @@ pub struct Engine {
     pub reserved_ids: BTreeSet<String>,
     pub changes: Vec<Change>,
     pub actor: Vec<String>,
-    pub management_actors: BTreeSet<String>,
     pub reason: String,
     pub now: String,
 }
@@ -727,35 +726,157 @@ impl Engine {
         }
         self.check_worker(&ticket.body)
     }
-    fn authorize_management(&self, p: &Value) -> Result<()> {
-        if p["mode"] != "management"
-            || p.get("run").is_some()
-            || self.actor.len() != 1
-            || !self.management_actors.contains(&self.actor[0])
-        {
-            return Err(rule(
-                "Management requires mode=management and a configured authorized principal; execution Run identity is not accepted",
-            ));
+    fn without_run(p: &Value) -> Result<()> {
+        if p.get("run").is_some() {
+            return Err(rule("This operation does not accept a Run"));
         }
         Ok(())
     }
+
     fn authorize_change(&self, p: &Value, target: &record::Model) -> Result<()> {
-        match p.get("mode").and_then(Value::as_str) {
-            Some("management") => self.authorize_management(p),
-            None | Some("execution") => {
-                if let Some(run) = p.get("run") {
-                    return self.authorize_run(run, target);
-                }
-                let ticket = match target.kind.as_str() {
-                    "ticket" => target.clone(),
-                    "job" => self.parent(target)?,
-                    _ => return Err(rule("Work changes require a Ticket or Job, or management")),
-                };
-                self.authorize(&ticket)
-            }
-            _ => Err(invalid("mode must be execution or management")),
+        if let Some(run) = p.get("run") {
+            return self.authorize_run(run, target);
+        }
+        match target.kind.as_str() {
+            "task" => Ok(()),
+            "ticket" => self.authorize(target),
+            "job" => self.authorize(&self.parent(target)?),
+            _ => Err(rule("Unsupported work update")),
         }
     }
+
+    fn update_ticket_handoffs(
+        &self,
+        task: &mut record::Model,
+        p: &Value,
+        patch: &Value,
+    ) -> Result<()> {
+        Self::allowed(patch, &["handoffs"])?;
+        if p.get("display").is_some() {
+            return Err(rule("A Ticket Handoff cannot change Task display"));
+        }
+        let ticket = self.get(&text(p, "ticket_id")?)?;
+        if ticket.kind != "ticket" || ticket.parent.as_deref() != Some(task.id.as_str()) {
+            return Err(rule("A Handoff requires a Ticket in this Task"));
+        }
+        let run_job = if let Some(run) = p.get("run") {
+            self.authorize_run(run, &ticket)?;
+            Some(self.parent(&self.get(run.as_str().unwrap())?)?.id)
+        } else {
+            self.authorize(&ticket)?;
+            None
+        };
+
+        let worker = text(&ticket.body, "worker_id")?;
+        let job_in_ticket = |id: &str| {
+            self.rows.get(id).is_some_and(|job| {
+                job.kind == "job"
+                    && !job.deleted
+                    && job.parent.as_deref() == Some(ticket.id.as_str())
+            })
+        };
+        let in_ticket = |entry: &Value| {
+            entry.get("current_ticket_id").map_or_else(
+                || entry["current_job_id"].as_str().is_some_and(job_in_ticket),
+                |id| id.as_str() == Some(ticket.id.as_str()),
+            )
+        };
+        let in_run_scope = |entry: &Value| {
+            run_job
+                .as_ref()
+                .is_none_or(|job| entry["current_job_id"].as_str().is_none_or(|id| id == job))
+        };
+        let owned = |entry: &Value| in_ticket(entry) && in_run_scope(entry);
+        let entries = patch["handoffs"]
+            .as_array()
+            .ok_or_else(|| invalid("handoffs must be an array"))?;
+        let mut removed = match p.get("removed_handoffs") {
+            Some(items) => items
+                .as_array()
+                .ok_or_else(|| invalid("removed_handoffs must be an array"))?
+                .iter()
+                .collect(),
+            None => Vec::new(),
+        };
+        let mut next = Vec::new();
+        for old in Self::handoffs(&task.body) {
+            if let Some(index) = removed.iter().position(|entry| *entry == old) {
+                removed.remove(index);
+                let addressed = ["target_ticket_id", "received_by_ticket_id"]
+                    .iter()
+                    .any(|key| old[key].as_str() == Some(ticket.id.as_str()));
+                if !owned(old) && !addressed {
+                    return Err(rule(
+                        "Only the sender or recipient can remove a Handoff link",
+                    ));
+                }
+                let mut entry = old.clone();
+                let fields = entry.as_object_mut().unwrap();
+                if owned(old) {
+                    fields.remove("current_ticket_id");
+                    fields.remove("current_job_id");
+                }
+                if addressed {
+                    fields.remove("target_ticket_id");
+                    fields.remove("received_by_ticket_id");
+                }
+                if [
+                    "current_ticket_id",
+                    "current_job_id",
+                    "target_ticket_id",
+                    "received_by_ticket_id",
+                ]
+                .iter()
+                .any(|key| fields.contains_key(*key))
+                {
+                    next.push(entry);
+                }
+            } else if !owned(old) {
+                next.push(old.clone());
+            }
+        }
+        if !removed.is_empty() {
+            return Err(conflict());
+        }
+        for entry in entries {
+            let mut entry = entry.clone();
+            if !in_run_scope(&entry) {
+                return Err(rule("Handoff must describe the current Run's Job"));
+            }
+            let fields = entry
+                .as_object_mut()
+                .ok_or_else(|| invalid("Handoff must be an object"))?;
+            if fields
+                .get("current_ticket_id")
+                .is_some_and(|value| value.as_str() != Some(ticket.id.as_str()))
+                || fields
+                    .get("current_job_id")
+                    .is_some_and(|value| !value.as_str().is_some_and(job_in_ticket))
+                || fields
+                    .get("worker_id")
+                    .is_some_and(|value| value.as_str() != Some(worker.as_str()))
+            {
+                return Err(rule(
+                    "Handoff must describe the authorized Ticket, its Job and Worker",
+                ));
+            }
+            for field in ["target_ticket_id", "received_by_ticket_id"] {
+                if let Some(target) = fields.get(field) {
+                    let target = self.get(target.as_str().ok_or_else(|| invalid(field))?)?;
+                    if target.kind != "ticket" || target.parent != ticket.parent {
+                        return Err(rule("A Handoff recipient must belong to the same Task"));
+                    }
+                }
+            }
+            fields.insert("current_ticket_id".into(), json!(ticket.id));
+            fields.insert("worker_id".into(), json!(worker));
+            next.push(entry);
+        }
+        task.body.as_object_mut().unwrap().remove("handoff");
+        task.body["handoffs"] = json!(next);
+        Self::validate("task", &task.body)
+    }
+
     pub fn update(&mut self, kind: &str, p: &Value) -> Result<Value> {
         let mut row = self.expect(p)?;
         if row.kind != kind {
@@ -782,6 +903,12 @@ impl Engine {
         Self::allowed(patch, allowed)?;
         if terminal(&row.body) {
             return Err(rule("Terminal records cannot be changed"));
+        }
+        if kind == "task" && patch.get("handoffs").is_some() && p.get("ticket_id").is_some() {
+            self.update_ticket_handoffs(&mut row, p, patch)?;
+            let id = row.id.clone();
+            self.save(row, "record.updated")?;
+            return Ok(self.record_view(&self.get(&id)?));
         }
         if kind == "ticket" && patch.get("depends").is_some() {
             let depends = strings(patch, "depends", false)?;
@@ -819,8 +946,9 @@ impl Engine {
                 .any(|field| patch.get(field).is_some()))
             || (kind == "ticket" && patch.get("depends").is_some())
         {
-            self.authorize_management(p)?;
-        } else if matches!(kind, "task" | "ticket" | "job") {
+            Self::without_run(p)?;
+        }
+        if matches!(kind, "task" | "ticket" | "job") {
             self.authorize_change(p, &row)?;
         }
         for (key, value) in patch.as_object().unwrap() {
@@ -839,7 +967,7 @@ impl Engine {
         if matches!(kind, "task" | "ticket") && patch.get("knowledges").is_some() {
             self.validate_knowledge_refs(&row.body, &self.project(&row)?)?;
         }
-        if kind == "task" && patch.get("handoff").is_some() && p["mode"] != "management" {
+        if kind == "task" && patch.get("handoff").is_some() && p.get("run").is_some() {
             let run = self.get(&text(p, "run")?)?;
             let job = self.parent(&run)?;
             let ticket = self.parent(&job)?;
@@ -1447,11 +1575,7 @@ impl Engine {
                 "Ticket/Task constraints prevent evidence-driven advancement",
             ));
         }
-        match p.get("mode").and_then(Value::as_str) {
-            Some("management") => self.authorize_management(p)?,
-            None | Some("execution") => self.authorize(&ticket)?,
-            _ => return Err(invalid("Evidence mode must be execution or management")),
-        }
+        self.authorize(&ticket)?;
         let evidence = text(p, "evidence")?;
         let mut run = self.get(&text(p, "evidence_run")?)?;
         if run.kind != "run"
@@ -1885,7 +2009,7 @@ impl Engine {
     pub fn apply(&mut self, method: &str, p: &Value) -> Result<Value> {
         match method {
             "document.import" => {
-                self.authorize_management(p)?;
+                Self::without_run(p)?;
                 self.import(p)
             }
             "job.create" => self.append_jobs(p),

@@ -15,7 +15,6 @@ impl Profile {
             .arg(&self.0)
             .args(args)
             .env_remove("TTJCORE_DATABASE_URL")
-            .env("TTJCORE_MANAGEMENT_ACTORS", r#"["owner"]"#)
             .output()
             .unwrap();
         eprintln!("CLI {} exited", args[0]);
@@ -44,7 +43,7 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
     };
     call(
         "document.import",
-        serde_json::json!({"mode":"management","actor":["owner"],"reason":"Watch test","documents":[{
+        serde_json::json!({"actor":["owner"],"reason":"Watch test","documents":[{
             "protocol":ttjcore::PROTOCOL,
             "workers":[{"id":"wkr-abcdef-1","name":"Watcher"}],
 
@@ -128,7 +127,7 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
     assert!(watcher.0.try_wait().unwrap().is_none());
     call(
         "status.set",
-        serde_json::json!({"mode":"management","actor":["owner"],"reason":"Verified completion","id":"job-abcdef-1","revision":ended["job"]["revision"],"status":"completed","resolved":true,"criteria_met":true,"result":"Observed state"}),
+        serde_json::json!({"actor":["wkr-abcdef-1"],"reason":"Verified completion","id":"job-abcdef-1","revision":ended["job"]["revision"],"status":"completed","resolved":true,"criteria_met":true,"result":"Observed state"}),
     );
     assert_eq!(next()["ticket"]["record"]["status"], "completed");
     for _ in 0..100 {
@@ -219,7 +218,6 @@ fn installed_profiles_keep_their_own_settings_and_core_lifecycle() {
             .args(args)
             .env("TTJCORE_HOME", install.0.join("unused"))
             .env("TTJCORE_DATABASE_URL", "unused-invalid-url")
-            .env("TTJCORE_MANAGEMENT_ACTORS", "unused-invalid-actors")
             .output()
             .unwrap()
     };
@@ -390,7 +388,7 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
         let task = call("task.get", serde_json::json!({"id":"tsk-abcdef-1"}));
         call(
             "status.set",
-            serde_json::json!({"id":"tsk-abcdef-1","revision":task["revision"],"status":status,"release":release,"mode":"management","actor":["owner"],"reason":"Verify stop before export"}),
+            serde_json::json!({"id":"tsk-abcdef-1","revision":task["revision"],"status":status,"release":release,"actor":["owner"],"reason":"Verify stop before export"}),
         );
     }
     let before = call("project.snapshot", serde_json::json!({"id":"pj-abcdef-1"}));
