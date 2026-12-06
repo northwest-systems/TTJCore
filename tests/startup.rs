@@ -22,9 +22,20 @@ impl Profile {
     }
 }
 
+fn ipc_temp_root() -> PathBuf {
+    #[cfg(unix)]
+    {
+        PathBuf::from("/tmp")
+    }
+    #[cfg(windows)]
+    {
+        std::env::temp_dir()
+    }
+}
+
 #[test]
 fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
-    let temp_root = std::env::temp_dir();
+    let temp_root = ipc_temp_root();
     let profile = Profile(temp_root.join(format!("ttj-watch-{}", uuid::Uuid::new_v4())));
     assert!(profile.command(&["ensure"]).status.success());
     let call = |method: &str, params: Value| {
@@ -156,7 +167,7 @@ impl Drop for Profile {
 
 #[test]
 fn ensure_initializes_once_and_survives_the_launching_cli() {
-    let temp_root = std::env::temp_dir();
+    let temp_root = ipc_temp_root();
     let profile = Profile(temp_root.join(format!("ttjcore-startup-{}", uuid::Uuid::new_v4())));
     std::thread::scope(|scope| {
         let first = scope.spawn(|| profile.command(&["ensure"]));
@@ -190,7 +201,7 @@ fn ensure_initializes_once_and_survives_the_launching_cli() {
 
 #[test]
 fn installed_profiles_keep_their_own_settings_and_core_lifecycle() {
-    let temp_root = std::env::temp_dir();
+    let temp_root = ipc_temp_root();
     let install = Profile(temp_root.join(format!("ttj install #% {}", uuid::Uuid::new_v4())));
     std::fs::create_dir(&install.0).unwrap();
     let source = PathBuf::from(env!("CARGO_BIN_EXE_ttjcore"));
@@ -266,7 +277,7 @@ fn installed_profiles_keep_their_own_settings_and_core_lifecycle() {
 
 #[test]
 fn cli_imports_and_exports_combined_and_split_ttj_files() {
-    let temp_root = std::env::temp_dir();
+    let temp_root = ipc_temp_root();
     let first = Profile(temp_root.join(format!("ttj-files-a-{}", uuid::Uuid::new_v4())));
     let second = Profile(temp_root.join(format!("ttj-files-b-{}", uuid::Uuid::new_v4())));
     assert!(first.command(&["ensure"]).status.success());
@@ -440,8 +451,7 @@ async fn migrate_upgrades_existing_work_and_preserves_project_assets() {
         store::Store,
     };
 
-    let profile =
-        Profile(std::env::temp_dir().join(format!("ttj-migrate-{}", uuid::Uuid::new_v4())));
+    let profile = Profile(ipc_temp_root().join(format!("ttj-migrate-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir(&profile.0).unwrap();
     let path = profile.0.join("core.sqlite");
     let url = format!(

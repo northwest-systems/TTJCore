@@ -631,6 +631,9 @@ impl IpcProfile {
 async fn cli_workflow_saves_result_and_artifacts_together() {
     let db = Arc::new(Store::connect("sqlite::memory:", true).await.unwrap());
     seed_project(&db).await;
+    #[cfg(unix)]
+    let root = std::path::PathBuf::from("/tmp");
+    #[cfg(windows)]
     let root = std::env::temp_dir();
     let home = root.join(format!("ttj-guard-{}", uuid::Uuid::new_v4()));
     let profile = IpcProfile {
