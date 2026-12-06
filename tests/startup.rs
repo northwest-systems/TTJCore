@@ -22,12 +22,20 @@ impl Profile {
     }
 }
 
+fn ipc_temp_root() -> PathBuf {
+    #[cfg(unix)]
+    {
+        PathBuf::from("/tmp")
+    }
+    #[cfg(windows)]
+    {
+        std::env::temp_dir()
+    }
+}
+
 #[test]
 fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
-    #[cfg(unix)]
-    let temp_root = PathBuf::from("/tmp");
-    #[cfg(windows)]
-    let temp_root = std::env::temp_dir();
+    let temp_root = ipc_temp_root();
     let profile = Profile(temp_root.join(format!("ttj-watch-{}", uuid::Uuid::new_v4())));
     assert!(profile.command(&["ensure"]).status.success());
     let call = |method: &str, params: Value| {
@@ -44,16 +52,15 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
     call(
         "document.import",
         serde_json::json!({"actor":["owner"],"reason":"Watch test","documents":[{
-            "protocol":ttjcore::PROTOCOL,
-            "workers":[{"id":"wkr-abcdef-1","name":"Watcher"}],
+            "protocol":ttjcore::PROTOCOL_VERSION,
+            "workers":[{"id":"wkr-abcdef001","name":"Watcher"}],
 
             "project":{"id":"pj-abcdef-1","name":"Watch",
-                "knowledges":[{"id":"first-knowledge","content":"First context"},{"id":"second-knowledge","content":"Second context"},{"id":"task-knowledge","content":"Stored Task context"}],
-                "tasks":[{"id":"tsk-abcdef-1","title":"Watch state","criteria":["Verified"],"status":"doing","knowledges":["task-knowledge"],
-                    "handoffs":[{"current_ticket_id":"tkt-abcdef-1","context":"First handoff"},{"current_ticket_id":"tkt-abcdef-2","context":"Second handoff"}]}]},
-            "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","title":"Verify","status":"doing","knowledges":["first-knowledge"],
+                "knowledges":[{"id":"knw-abcdef-1","content":"First context"},{"id":"knw-abcdef-2","content":"Second context"},{"id":"knw-abcdef-3","content":"Stored Task context"}],
+                "tasks":[{"id":"tsk-abcdef-1","title":"Watch state","criteria":["Verified"],"status":"doing","knowledges":["knw-abcdef-3"]}]},
+            "tickets":[{"id":"tkt-abcdef-1","task":"tsk-abcdef-1","worker":"wkr-abcdef001","title":"Verify","status":"doing","knowledges":["knw-abcdef-1"],"handoff":{"content":"First handoff"},
                 "jobs":[{"id":"job-abcdef-1","title":"Observe","criteria":["Verified"],"status":"doing","runs":[{"id":"run-abcdef-1","started":"2026-01-01T00:00:00Z"}]}]},
-                {"id":"tkt-abcdef-2","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","title":"Other work","knowledges":["second-knowledge"],
+                {"id":"tkt-abcdef-2","task":"tsk-abcdef-1","worker":"wkr-abcdef001","title":"Other work","knowledges":["knw-abcdef-2"],"handoff":{"content":"Second handoff"},
                     "jobs":[{"id":"job-abcdef-2","title":"Other check","criteria":["Verified"]}]}]
         }]}),
     );
@@ -112,14 +119,14 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
     assert_eq!(next(), before);
     call(
         "status.set",
-        serde_json::json!({"mode":"execution","actor":["wkr-abcdef-1"],"reason":"External result pending","id":"job-abcdef-1","revision":before["job"]["revision"],"status":"waiting"}),
+        serde_json::json!({"actor":["wkr-abcdef001"],"reason":"External result pending","id":"job-abcdef-1","revision":before["job"]["revision"],"status":"waiting"}),
     );
     let updated = next();
     assert_eq!(updated["job"]["record"]["status"], "waiting");
     assert!(updated["cursor"].as_i64().unwrap() > before["cursor"].as_i64().unwrap());
     call(
         "run.finish",
-        serde_json::json!({"actor":["wkr-abcdef-1"],"reason":"Attempt ended","id":"run-abcdef-1","revision":updated["run"]["revision"],"result":"succeeded"}),
+        serde_json::json!({"actor":["wkr-abcdef001"],"reason":"Attempt ended","id":"run-abcdef-1","revision":updated["run"]["revision"],"result":"succeeded"}),
     );
     let ended = next();
     assert_eq!(ended["run"]["active"], false);
@@ -127,7 +134,7 @@ fn watch_streams_job_state_and_exits_only_when_ticket_is_terminal() {
     assert!(watcher.0.try_wait().unwrap().is_none());
     call(
         "status.set",
-        serde_json::json!({"actor":["wkr-abcdef-1"],"reason":"Verified completion","id":"job-abcdef-1","revision":ended["job"]["revision"],"status":"completed","resolved":true,"criteria_met":true,"result":"Observed state"}),
+        serde_json::json!({"actor":["wkr-abcdef001"],"reason":"Verified completion","id":"job-abcdef-1","revision":ended["job"]["revision"],"status":"completed","resolved":true,"criteria_met":true,"result":"Observed state"}),
     );
     assert_eq!(next()["ticket"]["record"]["status"], "completed");
     for _ in 0..100 {
@@ -160,10 +167,7 @@ impl Drop for Profile {
 
 #[test]
 fn ensure_initializes_once_and_survives_the_launching_cli() {
-    #[cfg(unix)]
-    let temp_root = PathBuf::from("/tmp");
-    #[cfg(windows)]
-    let temp_root = std::env::temp_dir();
+    let temp_root = ipc_temp_root();
     let profile = Profile(temp_root.join(format!("ttjcore-startup-{}", uuid::Uuid::new_v4())));
     std::thread::scope(|scope| {
         let first = scope.spawn(|| profile.command(&["ensure"]));
@@ -197,10 +201,7 @@ fn ensure_initializes_once_and_survives_the_launching_cli() {
 
 #[test]
 fn installed_profiles_keep_their_own_settings_and_core_lifecycle() {
-    #[cfg(unix)]
-    let temp_root = PathBuf::from("/tmp");
-    #[cfg(windows)]
-    let temp_root = std::env::temp_dir();
+    let temp_root = ipc_temp_root();
     let install = Profile(temp_root.join(format!("ttj install #% {}", uuid::Uuid::new_v4())));
     std::fs::create_dir(&install.0).unwrap();
     let source = PathBuf::from(env!("CARGO_BIN_EXE_ttjcore"));
@@ -276,20 +277,17 @@ fn installed_profiles_keep_their_own_settings_and_core_lifecycle() {
 
 #[test]
 fn cli_imports_and_exports_combined_and_split_ttj_files() {
-    #[cfg(unix)]
-    let temp_root = PathBuf::from("/tmp");
-    #[cfg(windows)]
-    let temp_root = std::env::temp_dir();
+    let temp_root = ipc_temp_root();
     let first = Profile(temp_root.join(format!("ttj-files-a-{}", uuid::Uuid::new_v4())));
     let second = Profile(temp_root.join(format!("ttj-files-b-{}", uuid::Uuid::new_v4())));
     assert!(first.command(&["ensure"]).status.success());
     assert!(second.command(&["ensure"]).status.success());
     let document = ttjcore::document::Document::parse(&serde_json::json!({
-        "protocol":ttjcore::PROTOCOL,
-        "workers":[{"id":"wkr-abcdef-1","name":"Operator"}],
+        "protocol":ttjcore::PROTOCOL_VERSION,
+        "workers":[{"id":"wkr-abcdef001","name":"Operator"}],
 
-        "project":{"id":"pj-abcdef-1","name":"CLI files","knowledges":[{"id":"file-knowledge","content":"File context. Reason: verified requirement."}],"tasks":[{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"],"handoff":{"notes":["Check publication"]}}]},
-        "tickets":[{"id":"tkt-abcdef-1","task_id":"tsk-abcdef-1","worker_id":"wkr-abcdef-1","title":"Prepare","knowledges":["file-knowledge"],"exclusions":["Publish"],"jobs":[{"id":"job-abcdef-1","title":"Draft","criteria":["Checked"],"run":true}]}]
+        "project":{"id":"pj-abcdef-1","name":"CLI files","knowledges":[{"id":"knw-abcdef-4","content":"File context. Reason: verified requirement."}],"tasks":[{"id":"tsk-abcdef-1","title":"Deliver","criteria":["Verified"]}]},
+        "tickets":[{"id":"tkt-abcdef-1","task":"tsk-abcdef-1","worker":"wkr-abcdef001","title":"Prepare","knowledges":["knw-abcdef-4"],"exclusions":["Publish"],"handoff":{"content":"Check publication"},"jobs":[{"id":"job-abcdef-1","title":"Draft","criteria":["Checked"]}]}]
     })).unwrap();
     let source = first.0.join("source.json");
     document.write(&source).unwrap();
@@ -382,7 +380,7 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
     let job = call("job.get", serde_json::json!({"id":"job-abcdef-1"}));
     let run = call(
         "run.start",
-        serde_json::json!({"actor":["wkr-abcdef-1"],"reason":"Check export guards","job":"job-abcdef-1","revision":job["revision"]}),
+        serde_json::json!({"actor":["wkr-abcdef001"],"reason":"Check export guards","job":"job-abcdef-1","revision":job["revision"]}),
     );
     for (status, release) in [("paused", false), ("doing", true)] {
         let task = call("task.get", serde_json::json!({"id":"tsk-abcdef-1"}));
@@ -418,7 +416,7 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
     );
     call(
         "run.finish",
-        serde_json::json!({"id":run["record"]["id"],"revision":run["revision"],"actor":["wkr-abcdef-1"],"reason":"Confirmed process stopped","result":"interrupted"}),
+        serde_json::json!({"id":run["record"]["id"],"revision":run["revision"],"actor":["wkr-abcdef001"],"reason":"Confirmed process stopped","result":"interrupted"}),
     );
     for (option, path) in [
         ("--file", &refused_file),
@@ -440,5 +438,156 @@ fn cli_imports_and_exports_combined_and_split_ttj_files() {
             .result
             .as_deref(),
         Some("interrupted")
+    );
+}
+
+#[tokio::test]
+async fn migrate_upgrades_existing_work_and_preserves_project_assets() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use serde_json::json;
+    use ttjcore::{
+        document::Document,
+        entity::{meta, record},
+        store::Store,
+    };
+
+    let profile = Profile(ipc_temp_root().join(format!("ttj-migrate-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&profile.0).unwrap();
+    let path = profile.0.join("core.sqlite");
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        path.to_string_lossy().replace('\\', "/")
+    );
+    let store = Store::connect(&url, true).await.unwrap();
+    let project = "pj-abcdef-1";
+    let task = "tsk-abcdef-1";
+    let ticket = "tkt-abcdef-1";
+    let job = "job-abcdef-1";
+    let run = "run-abcdef-1";
+    let worker = "wkr-abcdef-1";
+    let finding = "fnd-abcdef-1";
+    for (id, kind, parent, body) in [
+        (
+            project,
+            "project",
+            None,
+            json!({"id":project,"name":"Previous project"}),
+        ),
+        (worker, "worker", None, json!({"id":worker,"name":"Worker"})),
+        (
+            "previous-rule",
+            "knowledge",
+            Some(project),
+            json!({"id":"previous-rule","content":"Keep this","status":"active"}),
+        ),
+        (
+            task,
+            "task",
+            Some(project),
+            json!({"id":task,"title":"Deliver","status":"doing","criteria":["Checked"],"handoff":{"target_ticket_id":ticket,"context":"Review first"}}),
+        ),
+        (
+            ticket,
+            "ticket",
+            Some(task),
+            json!({"id":ticket,"task_id":task,"worker_id":worker,"title":"Review","status":"waiting","knowledges":["previous-rule"],"scope_paths":["src"]}),
+        ),
+        (
+            job,
+            "job",
+            Some(ticket),
+            json!({"id":job,"title":"Verify","criteria":["Checked"],"status":"waiting","run":true,"artifacts":["report.txt"]}),
+        ),
+        (
+            run,
+            "run",
+            Some(job),
+            json!({"id":run,"started":"2026-01-01T00:00:00Z","wait":{"target":"review","resume_point":"Verify the report","watch":{"kind":"shell","target":"review","dedup_key":"approval"}}}),
+        ),
+        (
+            finding,
+            "finding",
+            Some(project),
+            json!({"id":finding,"project":project,"kind":"issue","summary":"Follow up","status":"open","source_ticket_id":ticket,"last_seen_ticket_id":ticket,"seen_count":2}),
+        ),
+    ] {
+        let mut flags = json!({});
+        if kind == "job" {
+            flags["waiting"] = json!(true);
+        }
+        record::ActiveModel {
+            id: Set(id.into()),
+            kind: Set(kind.into()),
+            parent: Set(parent.map(str::to_owned)),
+            body: Set(body),
+            revision: Set(5),
+            started: Set(matches!(kind, "task" | "ticket" | "job" | "run")),
+            deleted: Set(false),
+            active: Set(kind == "run"),
+            flags: Set(flags),
+        }
+        .insert(&store.db)
+        .await
+        .unwrap();
+    }
+    meta::ActiveModel {
+        id: Set(1),
+        protocol: Set("TTJ/1.2.0".into()),
+    }
+    .update(&store.db)
+    .await
+    .unwrap();
+    store.db.close().await.unwrap();
+    assert!(Store::connect(&url, false).await.is_err());
+
+    let cli = profile.command(&["migrate"]);
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let migrated: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(migrated["protocol"], ttjcore::PROTOCOL_VERSION);
+    assert_eq!(migrated["migrated"], true);
+    let store = Store::connect(&url, false).await.unwrap();
+    let result = store
+        .call("document.export", json!({"project":project}))
+        .await
+        .unwrap();
+    Document::parse(&result).unwrap();
+    let work = &result["tickets"][0];
+    assert_ne!(work["worker"], worker);
+    assert_eq!(work["worker"], result["workers"][0]["id"]);
+    assert_eq!(
+        work["knowledges"][0],
+        result["project"]["knowledges"][0]["id"]
+    );
+    assert_eq!(work["handoff"]["content"], "Review first");
+    assert_eq!(work["jobs"][0]["resume"], "Verify the report");
+    assert_eq!(
+        work["jobs"][0]["runs"][0]["wait"]["watch"]["key"],
+        "approval"
+    );
+    let artifact = &result["project"]["artifacts"][0];
+    assert_eq!(work["jobs"][0]["evidence"][0], artifact["id"]);
+    assert_eq!(artifact["uri"], "report.txt");
+    assert_eq!(result["project"]["findings"][0]["tickets"], json!([ticket]));
+    assert_eq!(result["project"]["findings"][0]["count"], 2);
+    assert_eq!(
+        record::Entity::find_by_id(ticket)
+            .one(&store.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .revision,
+        5
+    );
+    store.db.close().await.unwrap();
+
+    let repeated = profile.command(&["migrate"]);
+    assert!(repeated.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&repeated.stdout).unwrap()["migrated"],
+        false
     );
 }

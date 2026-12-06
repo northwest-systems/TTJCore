@@ -6,7 +6,7 @@ use interprocess::local_socket::tokio::{Stream, prelude::*};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use ttjcore::{PROTOCOL, ipc, store::Store};
+use ttjcore::{PROTOCOL_VERSION, ipc, store::Store};
 
 #[tokio::test]
 async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
@@ -42,7 +42,7 @@ async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
     let stream = Stream::connect(name).await.unwrap();
     let mut writer = &stream;
     let mut reader = BufReader::new(&stream);
-    let subscription = json!({"jsonrpc":"2.0","protocol":"TTJ/1.1.0","auth":info["token"],"id":"subscribe",
+    let subscription = json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"auth":info["token"],"id":"subscribe",
         "method":"events.subscribe","params":{"cursor":0,"project":"pj-abcdef-1"}});
     writer
         .write_all(format!("{subscription}\n").as_bytes())
@@ -51,32 +51,32 @@ async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
     let mut line = String::new();
     reader.read_line(&mut line).await.unwrap();
     let subscribed = serde_json::from_str::<Value>(&line).unwrap();
-    assert_eq!(subscribed["protocol"], "TTJ/1.1.0");
+    assert_eq!(subscribed["protocol"], PROTOCOL_VERSION);
     assert_eq!(subscribed["result"]["cursor"], 0);
     let batch = ipc::call(
         &home,
-        json!([null,{"jsonrpc":"2.0","protocol":PROTOCOL,
-        "id":"batch-read","method":"project.list"},{"jsonrpc":"2.0","protocol":"TTJ/1.1.0",
+        json!([null,{"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,
+        "id":"batch-read","method":"project.list"},{"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,
         "id":"legacy-read","method":"project.list"}]),
     )
     .await
     .unwrap();
     assert_eq!(batch[0]["error"]["code"], -32600);
     assert_eq!(batch[1]["id"], "batch-read");
-    assert_eq!(batch[1]["protocol"], PROTOCOL);
+    assert_eq!(batch[1]["protocol"], PROTOCOL_VERSION);
     assert_eq!(batch[2]["id"], "legacy-read");
-    assert_eq!(batch[2]["protocol"], "TTJ/1.1.0");
+    assert_eq!(batch[2]["protocol"], PROTOCOL_VERSION);
     let wait_home = home.clone();
     let waiting = tokio::spawn(async move {
         ipc::call(
             &wait_home,
-            json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":2,
+            json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":2,
             "method":"events.wait","params":{"cursor":0,"project":"pj-abcdef-1","timeout_ms":1000}}),
         )
         .await
         .unwrap()
     });
-    let create = json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"project.create",
+    let create = json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":1,"method":"project.create",
         "params":{"actor":["operator"],"reason":"IPC contract","operation":"create-once",
             "record":{"id":"pj-abcdef-1","name":"Demo"}}});
     let first = ipc::call(&home, create.clone()).await.unwrap();
@@ -88,7 +88,7 @@ async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
         .unwrap();
     let notification: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(notification["method"], "ttj.changed");
-    assert_eq!(notification["protocol"], "TTJ/1.1.0");
+    assert_eq!(notification["protocol"], PROTOCOL_VERSION);
     assert_eq!(
         notification["params"]["events"][0]["project"],
         "pj-abcdef-1"
@@ -99,7 +99,7 @@ async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
     let cursor = notification["params"]["cursor"].clone();
     let unchanged = ipc::call(
         &home,
-        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":3,
+        json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":3,
         "method":"events.list","params":{"cursor":cursor}}),
     )
     .await
@@ -109,7 +109,7 @@ async fn ipc_delivers_committed_changes_and_replays_without_duplicate_events() {
     drop(stream);
     let stopped = ipc::call(
         &home,
-        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":4,"method":"core.stop","params":{}}),
+        json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":4,"method":"core.stop","params":{}}),
     )
     .await
     .unwrap();

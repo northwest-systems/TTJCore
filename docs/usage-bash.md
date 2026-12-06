@@ -1,11 +1,11 @@
 # Bashでの操作例
 
-TTJ 1.2.0対応の`ttjcore`と、JSON処理用の`jq`をPATHに置き、新しいBashで順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
+TTJ 2.0.0対応の`ttjcore`と、JSON処理用の`jq`をPATHに置き、新しいBashで順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
 
 ```bash
 # サンプル専用のSQLiteを使ってCoreを起動する
 set -euo pipefail
-sample_home=$(mktemp -d /tmp/ttj-sample.XXXXXXXX)
+sample_home=$(mktemp -d)
 unset TTJCORE_DATABASE_URL
 ttjcore --home "$sample_home" ensure
 
@@ -28,8 +28,8 @@ project_id=$(jq -er '.record.id' <<< "$project")
 task=$(ttj_edit task.create "$(jq -cn --arg id "$project_id" \
   '{parent:$id,record:{title:"Project名を変更して確認する",criteria:["変更後の名前を取得できる"]}}')")
 ticket=$(ttj_edit ticket.create "$(jq -cn --argjson t "$task" --argjson w "$worker" \
-  '{record:{task_id:$t.record.id,worker_id:$w.record.id,title:"Project名の更新と確認",
-    jobs:[{title:"Project名の確認",criteria:["名前がCLIサンプル（確認済み）である"],run:true}]}}')")
+  '{record:{task:$t.record.id,worker:$w.record.id,title:"Project名の更新と確認",
+    jobs:[{title:"Project名の確認",criteria:["名前がCLIサンプル（確認済み）である"]}]}}')")
 job_id=$(jq -er '.record.jobs[0].id' <<< "$ticket")
 
 # 現在JobのRunを、固定されたWorkerとして開始する
@@ -64,6 +64,7 @@ done
 snapshot=$(ttj project.snapshot "$(jq -cn --arg id "$project_id" '{id:$id}')")
 jq -r '.tasks[0] | [.task.record,.tickets[0].ticket.record,.tickets[0].jobs[0].record][]
   | [.id,.status] | @tsv' <<< "$snapshot"
+ttjcore --home "$sample_home" work board "$project_id" --json
 ttjcore --home "$sample_home" stop
 ```
 

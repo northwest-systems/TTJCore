@@ -6,7 +6,7 @@ use ttjcore::{
 };
 
 async fn change(db: &Store, method: &str, mut params: Value) -> ttjcore::Result<Value> {
-    params["actor"] = json!(["wkr-abcdef-1"]);
+    params["actor"] = json!(["wkr-abcdef001"]);
     if method != "task.purge" {
         params["reason"] = json!("Fixture operation");
     }
@@ -32,7 +32,7 @@ async fn seed(db: &Store, detail: &str) -> Value {
     change(
         db,
         "worker.create",
-        json!({"record":{"id":"wkr-abcdef-1","name":"Operator"}}),
+        json!({"record":{"id":"wkr-abcdef001","name":"Operator"}}),
     )
     .await
     .unwrap();
@@ -46,9 +46,20 @@ async fn seed(db: &Store, detail: &str) -> Value {
     .unwrap();
     let create = json!({"operation":"task-create","parent":"pj-abcdef-1","record":{"id":"tsk-abcdef-1","title":"Publish example","criteria":["Published"]}});
     change(db, "task.create", create.clone()).await.unwrap();
-    change(db,"ticket.create",json!({"operation":"ticket-create","record":{"id":"tkt-abcdef-1","worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-1","title":"Prepare example","jobs":[
-        {"id":"job-abcdef-1","title":"Check example","criteria":["Checked"],"instructions":detail,"run":true}]}})).await.unwrap();
-    change(db,"knowledge.create",json!({"parent":"pj-abcdef-1","record":{"id":"knowledge","content":"Durable project knowledge"}})).await.unwrap();
+    change(db,"ticket.create",json!({"operation":"ticket-create","record":{"id":"tkt-abcdef-1","worker":"wkr-abcdef001","task":"tsk-abcdef-1","title":"Prepare example","jobs":[
+        {"id":"job-abcdef-1","title":"Check example","criteria":["Checked"],"instructions":detail}]}})).await.unwrap();
+    change(db,"knowledge.create",json!({"parent":"pj-abcdef-1","record":{"id":"knw-abcdef-1","content":"Durable project knowledge"}})).await.unwrap();
+    let artifact = change(db, "artifact.create", json!({"parent":"pj-abcdef-1","record":{
+        "id":"art-abcdef-1","title":"Output","kind":"file","summary":"Verified output","uri":"out.txt",
+        "task":"tsk-abcdef-1","job":"job-abcdef-1"}})).await.unwrap();
+    assert_eq!(artifact["value"]["record"]["id"], "art-abcdef-1");
+    db.call(
+        "finding.report",
+        json!({"actor":["wkr-abcdef001"],"project":"pj-abcdef-1","kind":"issue",
+        "summary":"Follow up","tickets":["tkt-abcdef-1"]}),
+    )
+    .await
+    .unwrap();
     create
 }
 async fn finish_work(db: &Store, detail: &str) {
@@ -119,6 +130,14 @@ async fn purge_removes_descendants_summarizes_history_preserves_knowledge_and_re
         .unwrap();
     let params = json!({"operation":"purge-once","id":"tsk-abcdef-1","revision":task["revision"]});
     let result = change(&db, "task.purge", params.clone()).await.unwrap();
+    let assets = db
+        .call("document.export", json!({"project":"pj-abcdef-1"}))
+        .await
+        .unwrap();
+    let project = &assets["project"];
+    assert_eq!(project["artifacts"][0]["job"], "job-abcdef-1");
+    assert_eq!(project["findings"][0]["tickets"], json!(["tkt-abcdef-1"]));
+    assert_eq!(project["knowledges"][0]["id"], "knw-abcdef-1");
     assert_eq!(result["value"]["records"], 4);
     assert_eq!(result["value"]["storage"], "reclaimed");
     for (kind, id) in [
@@ -138,7 +157,7 @@ async fn purge_removes_descendants_summarizes_history_preserves_knowledge_and_re
             -32004
         );
     }
-    assert_eq!(record::Entity::find().all(&db.db).await.unwrap().len(), 3);
+    assert_eq!(record::Entity::find().all(&db.db).await.unwrap().len(), 5);
     let timeline = db
         .call("timeline.list", json!({"project":"pj-abcdef-1"}))
         .await
@@ -149,7 +168,7 @@ async fn purge_removes_descendants_summarizes_history_preserves_knowledge_and_re
         ("job-abcdef-1", "job"),
         ("run-abcdef-1", "run"),
         ("pj-abcdef-1", "project"),
-        ("knowledge", "knowledge"),
+        ("knw-abcdef-1", "knowledge"),
     ] {
         let events: Vec<_> = timeline
             .as_array()
@@ -190,7 +209,7 @@ async fn purge_removes_descendants_summarizes_history_preserves_knowledge_and_re
                 && event["to"]["record"]["title"] == "Prepare example")
     );
     assert_eq!(
-        get(&db, "knowledge", "knowledge").await["record"]["content"],
+        get(&db, "knowledge", "knw-abcdef-1").await["record"]["content"],
         "Durable project knowledge"
     );
     assert!(
@@ -261,7 +280,7 @@ async fn purge_requires_a_terminal_task_rejects_references_and_keeps_historical_
     .await
     .unwrap();
     change(&db,"task.create",json!({"parent":"pj-abcdef-2","record":{"id":"tsk-abcdef-2","title":"Continue","criteria":["Ready"]}})).await.unwrap();
-    change(&db,"ticket.create",json!({"record":{"id":"tkt-abcdef-2","worker_id":"wkr-abcdef-1","task_id":"tsk-abcdef-2","title":"Depend","depends":["tkt-abcdef-1"],"jobs":[{"id":"job-abcdef-2","title":"Continue","criteria":["Ready"]}]}})).await.unwrap();
+    change(&db,"ticket.create",json!({"record":{"id":"tkt-abcdef-2","worker":"wkr-abcdef001","task":"tsk-abcdef-2","title":"Depend","depends":["tkt-abcdef-1"],"jobs":[{"id":"job-abcdef-2","title":"Continue","criteria":["Ready"]}]}})).await.unwrap();
     let task = get(&db, "task", "tsk-abcdef-1").await;
     let count = history::Entity::find().all(&db.db).await.unwrap().len();
     assert_eq!(

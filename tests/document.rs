@@ -1,60 +1,59 @@
-use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 use serde_json::{Value, json};
-use ttjcore::{PROTOCOL, document::Document, store::Store};
+use ttjcore::{PROTOCOL_VERSION, document::Document, store::Store};
 
 const PROJECT: &str = "pj-ABC123-1";
 const TASK: &str = "tsk-ABC123-1";
 const TICKET: &str = "tkt-ABC123-1";
 const JOB: &str = "job-ABC123-1";
 const RUN: &str = "run-ABC123-1";
-const WORKER: &str = "wkr-ABC123-1";
+const WORKER: &str = "wkr-ABC123001";
 
 #[test]
 fn bundled_json_examples_match_the_document_schema() {
     for (name, source) in [
         (
             "json-format",
-            include_str!("../docs/ttj-1.2.0/json-format.md"),
+            include_str!("../docs/ttj-2.0.0/json-format.md"),
         ),
         (
             "usecases/basic",
-            include_str!("../docs/ttj-1.2.0/usecases/basic.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/basic.md"),
         ),
         (
             "usecases/parallel",
-            include_str!("../docs/ttj-1.2.0/usecases/parallel.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/parallel.md"),
         ),
         (
             "usecases/dependencies",
-            include_str!("../docs/ttj-1.2.0/usecases/dependencies.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/dependencies.md"),
         ),
         (
             "usecases/waiting",
-            include_str!("../docs/ttj-1.2.0/usecases/waiting.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/waiting.md"),
         ),
         (
             "usecases/retry",
-            include_str!("../docs/ttj-1.2.0/usecases/retry.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/retry.md"),
         ),
         (
             "usecases/continuation",
-            include_str!("../docs/ttj-1.2.0/usecases/continuation.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/continuation.md"),
         ),
         (
             "usecases/handoff",
-            include_str!("../docs/ttj-1.2.0/usecases/handoff.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/handoff.md"),
         ),
         (
             "usecases/cancellation",
-            include_str!("../docs/ttj-1.2.0/usecases/cancellation.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/cancellation.md"),
         ),
         (
             "usecases/review",
-            include_str!("../docs/ttj-1.2.0/usecases/review.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/review.md"),
         ),
         (
             "usecases/cleanup",
-            include_str!("../docs/ttj-1.2.0/usecases/cleanup.md"),
+            include_str!("../docs/ttj-2.0.0/usecases/cleanup.md"),
         ),
     ] {
         let source = source.replace("\r\n", "\n");
@@ -69,7 +68,9 @@ fn bundled_json_examples_match_the_document_schema() {
 
 async fn change(db: &Store, method: &str, mut p: Value) -> ttjcore::Result<Value> {
     p["actor"] = json!([WORKER]);
-    p["reason"] = json!("Verified operation");
+    if method != "status.set" {
+        p["reason"] = json!("Verified operation");
+    }
     db.call(method, p).await.map(|v| v["value"].clone())
 }
 async fn get(db: &Store, kind: &str, id: &str) -> Value {
@@ -89,7 +90,7 @@ async fn seed(db: &Store) {
         ),
         (
             "task.create",
-            json!({"parent":PROJECT,"record":{"id":TASK,"title":"Deliver","criteria":["Verified"],"resume":"Check formal records","handoff":{"context":"Draft"}}}),
+            json!({"parent":PROJECT,"record":{"id":TASK,"title":"Deliver","criteria":["Verified"]}}),
         ),
         ("ticket.create", ticket(TICKET, JOB)),
     ] {
@@ -97,7 +98,7 @@ async fn seed(db: &Store) {
     }
 }
 fn ticket(id: &str, job: &str) -> Value {
-    json!({"record":{"id":id,"task_id":TASK,"worker_id":WORKER,"title":"Deliver ticket","exclusions":["Publishing"],"jobs":[{"id":job,"title":"Prepare","criteria":["Checked"],"instructions":"Verify output","run":true}]}})
+    json!({"record":{"id":id,"task":TASK,"worker":WORKER,"title":"Deliver ticket","exclusions":["Publishing"],"jobs":[{"id":job,"title":"Prepare","criteria":["Checked"],"instructions":"Verify output"}]}})
 }
 async fn start(db: &Store, job: &str, run: &str) -> ttjcore::Result<Value> {
     let row = get(db, "job", job).await;
@@ -128,6 +129,9 @@ async fn state(
     extra["id"] = json!(id);
     extra["revision"] = row["revision"].clone();
     extra["status"] = json!(status);
+    if status == "blocked" && extra.get("block").is_none() {
+        extra["block"] = json!("defect");
+    }
     change(db, "status.set", extra).await
 }
 
@@ -143,20 +147,28 @@ async fn files_and_store_round_trip_formal_records_after_handoff_loss_and_restar
     let db = connect(&url, true).await.unwrap();
     seed(&db).await;
     start(&db, JOB, RUN).await.unwrap();
-    wait(&db,RUN,json!({"target":"external review","condition":"Approved","since":"2026-01-01T00:00:00Z","resume_point":"Verify review","timeout":"2026-01-02T00:00:00Z"})).await.unwrap();
-    let task = get(&db, "task", TASK).await;
+    wait(&db,RUN,json!({"target":"external review","condition":"Approved","since":"2026-01-01T00:00:00Z","timeout":"2026-01-02T00:00:00Z"})).await.unwrap();
+    let job = get(&db, "job", JOB).await;
     change(
         &db,
-        "task.update",
-        json!({"id":TASK,"revision":task["revision"],"patch":{"handoff":null}}),
+        "job.update",
+        json!({"id":JOB,"revision":job["revision"],"patch":{"resume":"Verify review"}}),
     )
     .await
     .unwrap();
-    ttjcore::entity::meta::ActiveModel {
-        id: Set(1),
-        protocol: Set("TTJ/1.1.0".to_owned()),
-    }
-    .update(&db.db)
+    let ticket = get(&db, "ticket", "tkt-ABC123-1").await;
+    let handoff = change(
+        &db,
+        "handoff.set",
+        json!({"id":"tkt-ABC123-1","revision":ticket["revision"],"content":"Draft"}),
+    )
+    .await
+    .unwrap();
+    change(
+        &db,
+        "handoff.clear",
+        json!({"id":"tkt-ABC123-1","revision":handoff["revision"]}),
+    )
     .await
     .unwrap();
     db.db.close().await.unwrap();
@@ -166,26 +178,18 @@ async fn files_and_store_round_trip_formal_records_after_handoff_loss_and_restar
         .await
         .unwrap();
     let document = Document::parse(&value).unwrap();
-    assert_eq!(value["protocol"], "TTJ/1.2.0");
-    assert!(value["project"]["tasks"][0].get("handoff").is_none());
-    assert_eq!(
-        value["project"]["tasks"][0]["resume"],
-        "Check formal records"
-    );
-    assert_eq!(
-        value["tickets"][0]["jobs"][0]["runs"][0]["wait"]["resume_point"],
-        "Verify review"
-    );
+    assert_eq!(value["protocol"], "TTJ/2.0.0");
+    assert!(value["tickets"][0].get("handoff").is_none());
+    assert_eq!(value["tickets"][0]["jobs"][0]["resume"], "Verify review");
     assert_eq!(value["tickets"][0]["exclusions"], json!(["Publishing"]));
     let combined = directory.join("combined.json");
     document.write(&combined).unwrap();
     assert_eq!(Document::read(&combined).unwrap(), document);
     let paths = document.write_split(directory.join("split")).unwrap();
-    let mut files: Vec<_> = paths
+    let files: Vec<_> = paths
         .iter()
         .map(|path| Document::read(path).unwrap())
         .collect();
-    files[0].protocol = "TTJ/1.1.0".into();
     assert_eq!(Document::merge(files.clone()).unwrap(), document);
     let other = connect("sqlite::memory:", true).await.unwrap();
     for file in files {
@@ -255,6 +259,20 @@ async fn handoffs_are_volatile_and_job_result_is_independent() {
         .await
         .is_err()
     );
+    let ticket = get(&db, "ticket", "tkt-ABC123-1").await;
+    change(
+        &db,
+        "handoff.set",
+        json!({"id":"tkt-ABC123-1","revision":ticket["revision"],"content":"Review notes"}),
+    )
+    .await
+    .unwrap();
+    let brief = db.call("ticket.brief", json!({"id":JOB})).await.unwrap();
+    assert_eq!(
+        brief["ticket"]["record"]["handoff"]["content"],
+        "Review notes"
+    );
+    assert_eq!(brief["context"], json!(["Review notes"]));
     state(
         &db,
         "job",
@@ -267,21 +285,8 @@ async fn handoffs_are_volatile_and_job_result_is_independent() {
     let job = get(&db, "job", JOB).await;
     assert_eq!(job["record"]["status"], "completed");
     assert_eq!(job["record"]["result"], "changes_requested");
-    let task = get(&db, "task", TASK).await;
-    change(
-        &db,
-        "task.update",
-        json!({"id":TASK,"revision":task["revision"],"patch":{"handoffs":[{"context":"Review notes"}]}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        get(&db, "task", TASK).await["record"]["handoffs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    let ticket = get(&db, "ticket", "tkt-ABC123-1").await;
+    assert!(ticket["record"].get("handoff").is_none());
     state(
         &db,
         "task",
@@ -297,7 +302,15 @@ async fn handoffs_are_volatile_and_job_result_is_independent() {
     assert!(task["record"].get("result").is_none());
     assert!(task["record"].get("project").is_none());
     assert!(task["record"].get("tickets").is_none());
-    assert!(change(&db,"task.update",json!({"id":TASK,"revision":task["revision"],"run":RUN,"patch":{"handoff":{"context":"Late"}}})).await.is_err());
+    assert!(
+        change(
+            &db,
+            "handoff.set",
+            json!({"id":"tkt-ABC123-1","revision":ticket["revision"],"run":RUN,"content":"Late"})
+        )
+        .await
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -396,29 +409,35 @@ async fn cancellation_closes_runs_preserves_reason_and_new_ticket_references_old
         "ticket",
         TICKET,
         "canceled",
-        json!({"cancel_reason":"Work scope canceled"}),
+        json!({"reason":"Work scope canceled"}),
     )
     .await
     .unwrap();
     let old = get(&db, "ticket", TICKET).await;
-    assert_eq!(old["record"]["cancel_reason"], "Work scope canceled");
-    assert_eq!(old["record"]["worker_id"], WORKER);
+    assert_eq!(old["record"]["reason"], "Work scope canceled");
+    assert_eq!(old["record"]["worker"], WORKER);
     assert_eq!(old["record"]["jobs"][0]["runs"][0]["result"], "canceled");
     assert_eq!(old["record"]["jobs"][0]["runs"][0]["id"], RUN);
     assert_eq!(get(&db, "run", RUN).await["active"], false);
     assert!(get(&db, "run", RUN).await["record"].get("ended").is_none());
 
     let mut next = ticket("tkt-ABC123-2", "job-ABC123-2");
-    next["record"]["refs"] = json!([{"ticket_id":TICKET,"kind":"rerun_of","note":"Prior execution stopped and environment verified"}]);
+    next["record"]["refs"] = json!([{"ticket":TICKET,"kind":"rerun_of","note":"Prior execution stopped and environment verified"}]);
     change(&db, "ticket.create", next).await.unwrap();
     let job = get(&db, "job", "job-ABC123-2").await;
     db.call("run.start",json!({"actor":[WORKER],"reason":"Verified prior stop","job":job["record"]["id"],"revision":job["revision"]})).await.unwrap();
-    state(&db, "task", TASK, "canceled", json!({}))
-        .await
-        .unwrap();
+    state(
+        &db,
+        "task",
+        TASK,
+        "canceled",
+        json!({"reason":"Verified operation"}),
+    )
+    .await
+    .unwrap();
     let next = get(&db, "ticket", "tkt-ABC123-2").await;
     assert_eq!(next["record"]["status"], "canceled");
-    assert_eq!(next["record"]["cancel_reason"], "Verified operation");
+    assert_eq!(next["record"]["reason"], "Verified operation");
     Document::parse(
         &db.call("document.export", json!({"project":PROJECT}))
             .await
@@ -431,14 +450,14 @@ async fn cancellation_closes_runs_preserves_reason_and_new_ticket_references_old
 async fn import_is_atomic_and_forbidden_fields_do_not_enter_storage() {
     let db = connect("sqlite::memory:", true).await.unwrap();
     seed(&db).await;
-    let invalid = json!({"protocol":PROTOCOL,"workers":[{"id":"wkr-ABC123-2","name":"New"}],"project":{"id":PROJECT,"name":"Conflict"}});
+    let invalid = json!({"protocol":PROTOCOL_VERSION,"workers":[{"id":"wkr-ABC123002","name":"New"}],"project":{"id":PROJECT,"name":"Conflict"}});
     assert!(
         change(&db, "document.import", json!({"documents":[invalid]}))
             .await
             .is_err()
     );
     assert!(
-        db.call("worker.get", json!({"id":"wkr-ABC123-2"}))
+        db.call("worker.get", json!({"id":"wkr-ABC123002"}))
             .await
             .is_err()
     );
@@ -455,7 +474,7 @@ async fn import_is_atomic_and_forbidden_fields_do_not_enter_storage() {
         p["record"][key] = json!([]);
         assert!(change(&db, "ticket.create", p).await.is_err());
     }
-    let mut empty = json!({"record":{"task_id":TASK,"worker_id":WORKER,"title":"No jobs yet","jobs":[],"status":"todo"}});
+    let mut empty = json!({"record":{"task":TASK,"worker":WORKER,"title":"No jobs yet","jobs":[],"status":"todo"}});
     for _ in 0..2 {
         let error = change(&db, "ticket.create", empty.clone())
             .await
@@ -471,7 +490,7 @@ async fn import_is_atomic_and_forbidden_fields_do_not_enter_storage() {
     for key in ["projects", "tasks", "jobs", "runs"] {
         assert!(value.get(key).is_none());
     }
-    assert_eq!(value["tickets"][0]["task_id"], TASK);
+    assert_eq!(value["tickets"][0]["task"], TASK);
     assert!(value["tickets"][0]["jobs"][0].is_object());
     assert!(value["tickets"][0]["jobs"][0].get("runs").is_none());
 }
@@ -504,26 +523,25 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
     .await
     .unwrap();
     let jobs: Vec<_> = (0..12)
-        .map(|n| json!({"title":format!("Job {n}"),"criteria":["Checked"],"run":true}))
+        .map(|n| json!({"title":format!("Job {n}"),"criteria":["Checked"]}))
         .collect();
-    let record =
-        json!({"worker_id":worker_id,"task_id":task["record"]["id"],"title":"Work","jobs":jobs});
+    let record = json!({"worker":worker_id,"task":task["record"]["id"],"title":"Work","jobs":jobs});
     let first = change(&db, "ticket.create", json!({"record":record}))
         .await
         .unwrap();
-    assert_eq!(first["record"]["worker_id"], worker_id);
+    assert_eq!(first["record"]["worker"], worker_id);
     assert!(
         change(
             &db,
             "ticket.create",
             json!({"record":{
-                "task_id":task["record"]["id"],"worker_id":"wkr-Missing00","title":"Missing worker"
+                "task":task["record"]["id"],"worker":"wkr-Missing00","title":"Missing worker"
             }})
         )
         .await
         .is_err()
     );
-    let second = change(&db,"ticket.create",json!({"record":{"task_id":next_task["record"]["id"],"worker_id":worker["record"]["id"],"title":"Next","jobs":[{"title":"New job","criteria":["Checked"]}]}})).await.unwrap();
+    let second = change(&db,"ticket.create",json!({"record":{"task":next_task["record"]["id"],"worker":worker["record"]["id"],"title":"Next","jobs":[{"title":"New job","criteria":["Checked"]}]}})).await.unwrap();
     for (first, next) in [
         (&project, &next_project),
         (&task, &next_task),
@@ -585,9 +603,15 @@ async fn generated_ids_are_unique_and_sequences_survive_purge() {
         2
     );
     let task_id = task["record"]["id"].as_str().unwrap();
-    state(&db, "task", task_id, "canceled", json!({}))
-        .await
-        .unwrap();
+    state(
+        &db,
+        "task",
+        task_id,
+        "canceled",
+        json!({"reason":"Verified operation"}),
+    )
+    .await
+    .unwrap();
     let task = get(&db, "task", task_id).await;
     change(
         &db,

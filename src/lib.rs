@@ -10,15 +10,9 @@ pub mod rpc;
 pub mod store;
 
 use serde::Serialize;
-pub const PROTOCOL: &str = "TTJ/1.2.0";
-pub(crate) const LEGACY_PROTOCOL: &str = "TTJ/1.1.0";
-
+pub const PROTOCOL_VERSION: &str = "TTJ/2.0.0";
 pub(crate) fn supported_protocol(protocol: &str) -> Option<&'static str> {
-    match protocol {
-        PROTOCOL => Some(PROTOCOL),
-        LEGACY_PROTOCOL => Some(LEGACY_PROTOCOL),
-        _ => None,
-    }
+    (protocol == PROTOCOL_VERSION).then_some(PROTOCOL_VERSION)
 }
 
 #[derive(Debug, Serialize)]

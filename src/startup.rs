@@ -1,5 +1,5 @@
 use crate::{
-    PROTOCOL, ipc,
+    PROTOCOL_VERSION, ipc,
     profile::{self, Settings},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -13,7 +13,7 @@ use std::{
 async fn ready(home: &Path, expected: [u8; 32], saved: bool) -> io::Result<bool> {
     match ipc::running_settings(home).await {
         None => Ok(false),
-        Some((version, _)) if version != PROTOCOL => Err(io::Error::other(
+        Some((version, _)) if version != PROTOCOL_VERSION => Err(io::Error::other(
             "The running Core uses an older protocol; stop it before running ensure",
         )),
         Some((_, Some(active))) if active == expected => Ok(true),
@@ -43,8 +43,10 @@ pub async fn migrate(home: &Path) -> std::result::Result<(bool, bool), String> {
         .map_err(|error| format!("Cannot lock Core profile for migration: {error}"))?;
     let _lock = StartupLock(lock_path);
     let was_running = ipc::running_settings(&home).await.is_some();
-    let store = settings
-        .connect(true)
+    if !was_running && ipc::has_listener(&home).await {
+        return Err("Stop the Core using its installed version before running migrate".into());
+    }
+    let store = crate::store::Store::open(&settings.database_url, true, true)
         .await
         .map_err(|error| error.message)?;
     let (transaction, migrated) = crate::migration::prepare(&store.db)

@@ -1,43 +1,33 @@
 ---
 name: ttjcore
-description: TTJCoreでProject・Task・Ticket・Job・Run・Worker・Knowledgeを管理し、CLIやJSON-RPCでCRUD、Runの記録、statusの変更、eventの監視を行う。対象 Ticket・Job の作業文脈を参照し、TTJ に従う作業を LLM から進める場合に使う。
+description: Execute scoped TTJ 2.0.0 work, resume assigned Jobs, and record results in TTJCore.
 ---
 
-# TTJCore
+Use the active profile and assigned Worker ID. Read the existing Ticket or Job
+with `ttjcore work brief <ticket-or-job>`. Follow its criteria, paths,
+permissions, and exclusions. Start the current Job with
+`ttjcore work start <ticket-or-job> --actor <worker>`.
 
-TTJ の作業規則は同梱の [TTJ 1.2.0 スキル](references/ttj-1.2.0/SKILL.md)から、依頼に対応する短い参照文書だけを読む。JSON の読み書きには [JSON 形式](references/ttj-1.2.0/references/format.md)を追加する。[ライセンス](references/ttj-1.2.0/LICENSE)も同梱する。規格全文・記入例・利用例はスキル外の `docs/ttj-1.2.0/` に配置する。
+For approved work without a Ticket, use
+`ttjcore work quick-start --project <project> --worker <worker> --title "<title>" --criteria "<check>"`.
+Repeat `--criteria`, `--exclusion`, or `--permission` as needed.
 
-Core の操作では実機の `ttjcore methods` で対応 method・field を確認する。詳細が必要な場合は [protocol](references/protocol.md) の接続・record・状態・レビュー・event など、該当する節だけを確認する。
+Verify the criteria before running
+`ttjcore work done <job> --actor <worker> --result "<verdict and summary>" --artifact "<uri-or-id>"`.
+Repeat `--artifact` to record evidence. Core stores Artifact records on the
+Project and references their IDs in `Job.evidence`. Task completion requires
+all Tickets to be terminal and the Task criteria to be verified.
 
-## セッション開始・引き継ぎ時の作業文脈
+Use `ttjcore work block <id> --actor <worker> --category <category> --reason "<reason>"`.
+The categories are `ambiguity`, `defect`, `dependency`, and `external`.
+Under `noask`, proceed within authorized scope when the criteria are clear.
+If ambiguity prevents progress, block with `ambiguity` and include the
+decision needed in the reason. Store the restart position in `Job.resume`.
+Use `work handoff set` for a temporary memo on the receiving Ticket.
 
-Core へ直接接続する。標準接続では `ttjcore ensure` で準備し、別プロファイルでは全コマンドに同じ `--home <data-dir>` を指定する。
+Check `findings` in the brief before recording an unrelated defect or proposal.
+Use `ttjcore work finding report --project <project> --actor <worker> --kind <issue-or-proposal> --summary "<summary>" --ticket <ticket> --path <path>`.
+When replacing Knowledge, set `prev` to the active version's ID.
 
-- **Ticket または Job が決まっている場合**：`ticket.snapshot` の `context` を一つの文字列配列として読み、対象レコードと照合して作業を始める。
-  ```sh
-  ttjcore call ticket.snapshot --params '{"id":"<ticket-id>"}'
-  ```
-- **Task だけが決まっている場合**：配下の対象 Ticket を特定する。Task の `knowledges[]` を管理・履歴調査で確認する場合だけ、`knowledge.list` に Task ID を指定する。
-  ```sh
-  ttjcore call knowledge.list --params '{"task":"<task-id>"}'
-  ```
-- **対象がまだ決まっていない場合**：依頼内容や選択中の作業から Task・Ticket を特定する。所属 Project が分かっていれば `task.list` を親 Project で絞って候補を確認する。
-- Ticket から参照されない Knowledge や置換済みの版は、`knowledge.get` や Project 単位の一覧で調査する。作業へ採用する際は `ticket.update` の `patch.knowledges` に Knowledge ID の配列を指定する。空配列で解除する。
-- Knowledge の理由・根拠は `content` 本文に記載する。誤字の訂正は現行版の `knowledge.update`、世代更新は原則 `knowledge.create` の `supersedes` で行う。置換済みの版は更新できない。新版の採用は Ticket の参照を明示的に更新する。
-- 作業継続や担当交代の申し送りは `target_ticket_id` で受け手を指定する。再開条件・前提依存・中止理由・成果物は永続レコードを確認する。
-
-## 更新・実行・運用ルール
-
-変更には実際の actor を指定する。reason は規格が理由の記録を求める操作で指定する。再送を行う場合は固有の operation を指定する。稼働中の Run による変更では現行 run を指定する。担当 Worker は Run の有無にかかわらず、Ticket・Job の状態変更に `status.set` を使う。同じWorkerは `task.update` に `ticket_id` と `patch.handoffs` を渡して、自分のチケットに属する申し送りを差し替えられる。記録した Run の終了後に届いた証拠を取り込む際は job.accept_evidence で wait の解決と Job の遷移をまとめて確定する。IDは通常省略してCoreの発行結果を使う。更新・削除・statusの変更では最新のrevisionを使う。同じ操作の再送はoperationとrequestを維持し、conflict時は読み直す。
-
-Ticketはtask_idで1つのTaskに所属し、確定後のworker_idは変更しない。実行時のactorにはworker_idだけを指定する。Task の作成では Project ID を `params.parent` に渡す。Task・Ticket・Job に空でない `title` を指定し、Task・Job には証拠から一意に合否を判定できる `criteria` を指定する。Ticket と全 Job を一括作成し、確定後は題名・完了条件・手順・Job の順序を変更しない。summaryやiconはrecordとは別のdisplayに指定する。
-
-実行前にdependsと先行Jobを確認する。実行試行を任意で記録する場合は run.start・run.finish を使う。Coreはコマンドかどうかを判別しない。最小作業単位はJobとし、進捗率・進捗メッセージ・現在作業を別途記入しない。Job を completed にする前に criteria を確認する。statusやTask.handoffs、resumeは実態に合わせて記録する。Coreはagentのprocessを起動・停止・自動検出しない。
-
-Taskの完了と削除を分ける。task.purgeはTask自身と配下がcompletedまたはcanceledで有効なRunがなく、他TaskのTicketから参照されていない場合だけ使う。対象Taskと全配下を物理削除し、詳しい履歴と再送データを要約・失効記録へ整理する。必要な詳しい内容は日々ProjectのKnowledgeへ保存し、Task削除に連動してKnowledgeを失わせない。理由の入力は不要で、actor・id・revisionと再送用operationを指定する。storageがpendingなら、削除は完了したが容量回収は未完了であることを伝える。
-
-監視はCoreのevents.wait、またはrpcのevents.subscribeを使う。最後に受け取ったcursorから再接続する。UIから状態を取得しない。
-
-セッションは TTJWeb など利用環境が保持し、原則は同じセッションを再開する。必要な引き継ぎも許容する。TTJCore は担当 Worker のみを保持し、会話や接続の切断による Ticket・Job の中止や再作成を要求しない。
-
-レビューを扱う場合だけ、[汎用レコードを使う運用例](references/ttj-1.2.0/references/usecases/review.md)を読む。レビュー専用のフィールド・API はない。
+See [TTJ 2.0.0 work rules](references/ttj-2.0.0/SKILL.md) for planning, recovery, and handoffs.
+See the [CLI and RPC reference](references/protocol.md) for parameters and examples.

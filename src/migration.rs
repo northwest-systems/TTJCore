@@ -1,7 +1,6 @@
 use crate::{
-    LEGACY_PROTOCOL, PROTOCOL, Result, document,
-    engine::strings,
-    entity::{meta, record},
+    PROTOCOL_VERSION, Result, document,
+    entity::{history, meta, record},
     invalid, rule,
 };
 use sea_orm::{
@@ -9,15 +8,17 @@ use sea_orm::{
     EntityTrait, QueryFilter, TransactionTrait, sea_query::Expr,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-/// Translates the persisted work records without rebuilding their history or revisions.
+pub(crate) const SOURCE_PROTOCOL: &str = "TTJ/1.2.0";
+
+/// Upgrade the persisted schema atomically. Old wire requests are rejected by the server.
 pub(crate) async fn prepare(db: &DatabaseConnection) -> Result<(DatabaseTransaction, bool)> {
     let transaction = db.begin().await?;
     let updated = meta::Entity::update_many()
-        .col_expr(meta::Column::Protocol, Expr::value(PROTOCOL))
+        .col_expr(meta::Column::Protocol, Expr::value(PROTOCOL_VERSION))
         .filter(meta::Column::Id.eq(1))
-        .filter(meta::Column::Protocol.eq(LEGACY_PROTOCOL))
+        .filter(meta::Column::Protocol.eq(SOURCE_PROTOCOL))
         .exec(&transaction)
         .await?;
     if updated.rows_affected == 0 {
@@ -30,137 +31,353 @@ pub(crate) async fn prepare(db: &DatabaseConnection) -> Result<(DatabaseTransact
         .into_iter()
         .map(|row| (row.id.clone(), row))
         .collect();
-    let mut references = Vec::new();
-    let mut changed = BTreeSet::new();
-    for row in rows.values_mut() {
-        let original = row.body.clone();
-        if row.kind == "session" {
-            row.deleted = true;
-            changed.insert(row.id.clone());
-            continue;
+    let knowledge_ids: BTreeMap<_, _> = rows
+        .values()
+        .filter(|row| row.kind == "knowledge" && !document::is_id_of("knowledge", &row.id))
+        .map(|row| (row.id.clone(), fresh_id("knw")))
+        .collect();
+    let worker_ids: BTreeMap<_, _> = rows
+        .values()
+        .filter(|row| row.kind == "worker" && !document::is_id_of("worker", &row.id))
+        .map(|row| {
+            let series = uuid::Uuid::new_v4().simple().to_string();
+            (row.id.clone(), format!("wkr-{}", &series[..9]))
+        })
+        .collect();
+    let mut assets = Vec::new();
+    let mut handoffs = Vec::new();
+    let mut resumes = Vec::new();
+    let mut ticket_artifacts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in rows.values() {
+        if row.kind == "task" {
+            for handoff in row.body["handoffs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(row.body.get("handoff").filter(|value| value.is_object()))
+            {
+                let recipient = [
+                    "received_by_ticket_id",
+                    "target_ticket_id",
+                    "current_ticket_id",
+                ]
+                .iter()
+                .find_map(|key| handoff[*key].as_str());
+                if let Some(ticket) = recipient {
+                    let content = ["context", "stop_position"]
+                        .iter()
+                        .filter_map(|key| handoff[*key].as_str())
+                        .chain(["blockers", "notes"].iter().flat_map(|key| {
+                            handoff[*key]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                        }))
+                        .filter(|line| !line.trim().is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if !content.is_empty() {
+                        let mut value = json!({"content":content});
+                        if let Some(updated) = handoff["updated"].as_str() {
+                            value["updated"] = json!(updated);
+                        }
+                        handoffs.push((ticket.to_owned(), value));
+                    }
+                }
+            }
         }
-        if row.kind == "knowledge" {
-            references.extend(
-                strings(&row.body, "applies_to", false)?
-                    .into_iter()
-                    .map(|target| (row.id.clone(), target)),
-            );
-        }
-        translate_body(&row.kind, &mut row.body)?;
-        if row.kind == "run"
-            && let Some(flags) = row.flags.as_object_mut()
-            && flags.remove("progress").is_some()
-        {
-            changed.insert(row.id.clone());
-        }
-        if row.body != original {
-            changed.insert(row.id.clone());
-        }
-    }
-    for (knowledge_id, target_id) in references {
-        let knowledge = &rows[&knowledge_id];
-        let target = rows.get(&target_id).ok_or_else(|| {
-            rule(format!(
-                "Knowledge {knowledge_id} references missing work {target_id}"
-            ))
-        })?;
-        let project = match target.kind.as_str() {
-            "task" => target.parent.as_deref(),
-            "ticket" => target
-                .parent
-                .as_ref()
-                .and_then(|parent| rows.get(parent))
-                .filter(|parent| parent.kind == "task")
-                .and_then(|parent| parent.parent.as_deref()),
-            _ => None,
+        let (ticket, job) = match row.kind.as_str() {
+            "ticket" => (row, None),
+            "job" => (
+                rows.get(row.parent.as_deref().unwrap_or(""))
+                    .ok_or_else(|| rule("Job has no Ticket"))?,
+                Some(row.id.as_str()),
+            ),
+            "run" => {
+                if let Some(resume) = row.body["wait"]["resume_point"].as_str()
+                    && let Some(job) = &row.parent
+                {
+                    resumes.push((job.clone(), resume.to_owned()));
+                }
+                continue;
+            }
+            _ => continue,
         };
-        if project.is_none() || project != knowledge.parent.as_deref() {
-            return Err(rule(format!(
-                "Knowledge {knowledge_id} and work {target_id} must belong to the same Project"
-            )));
-        }
-        let target = rows.get_mut(&target_id).unwrap();
-        let mut ids = strings(&target.body, "knowledges", false)?;
-        if !ids.contains(&knowledge_id) {
-            ids.push(knowledge_id);
-            target.body["knowledges"] = json!(ids);
-            changed.insert(target_id);
+        let Some(entries) = row.body["artifacts"]
+            .as_array()
+            .filter(|items| !items.is_empty())
+        else {
+            continue;
+        };
+        let task = rows
+            .get(ticket.parent.as_deref().unwrap_or(""))
+            .ok_or_else(|| rule("Ticket has no Task"))?;
+        let project = task
+            .parent
+            .as_ref()
+            .ok_or_else(|| rule("Task has no Project"))?;
+        for entry in entries {
+            let uri = entry
+                .as_str()
+                .or_else(|| entry["uri"].as_str())
+                .ok_or_else(|| invalid("Stored Artifact has no URI"))?;
+            let id = fresh_id("art");
+            let title = entry["label"].as_str().unwrap_or(uri);
+            let kind = entry["kind"]
+                .as_str()
+                .filter(|kind| {
+                    matches!(*kind, "file" | "url" | "pr" | "commit" | "report" | "image")
+                })
+                .unwrap_or(
+                    if uri.starts_with("https://") || uri.starts_with("http://") {
+                        "url"
+                    } else {
+                        "file"
+                    },
+                );
+            let mut body = json!({"id":id,"title":title,"kind":kind,"uri":uri,"summary":title,"task":task.id,"status":"active"});
+            if let Some(job) = job {
+                body["job"] = json!(job);
+            } else {
+                ticket_artifacts
+                    .entry(task.id.clone())
+                    .or_default()
+                    .push(id.clone());
+            }
+            assets.push((id, project.clone(), job.map(str::to_owned), body));
         }
     }
 
-    for id in changed {
-        let row = &rows[&id];
-        if row.kind != "session" {
-            document::check_record(&row.kind, &row.body)
-                .map_err(|err| rule(format!("Cannot migrate {}: {}", row.id, err.message)))?;
+    for row in rows.values_mut() {
+        translate_body(&row.kind, &mut row.body, &row.flags, &knowledge_ids)?;
+        if row.kind == "worker"
+            && let Some(id) = worker_ids.get(&row.id)
+        {
+            row.body["id"] = json!(id);
+        }
+        if row.kind == "ticket"
+            && let Some(id) = row.body["worker"]
+                .as_str()
+                .and_then(|id| worker_ids.get(id))
+        {
+            row.body["worker"] = json!(id);
+        }
+        if let Some(ids) = ticket_artifacts.remove(&row.id) {
+            row.body["artifacts"] = json!(ids);
+        }
+        if let Some(flags) = row.flags.as_object_mut() {
+            flags.remove("block_kind");
+            flags.remove("block_question");
+            if flags.get("blocked") == Some(&json!(true)) && row.body["block"].is_string() {
+                flags.insert("block".into(), row.body["block"].clone());
+            }
+        }
+    }
+    for (ticket, handoff) in handoffs {
+        if let Some(row) = rows.get_mut(&ticket)
+            && row.kind == "ticket"
+            && !crate::engine::terminal(&row.body)
+        {
+            row.body["handoff"] = handoff;
+        }
+    }
+    for (job, resume) in resumes {
+        if let Some(row) = rows.get_mut(&job)
+            && row.body.get("resume").is_none()
+        {
+            row.body["resume"] = json!(resume);
+        }
+    }
+    for (id, project, job, body) in assets {
+        if let Some(job) = job
+            && let Some(row) = rows.get_mut(&job)
+        {
+            let evidence = row
+                .body
+                .as_object_mut()
+                .unwrap()
+                .entry("evidence")
+                .or_insert_with(|| json!([]));
+            evidence.as_array_mut().unwrap().push(json!(id));
         }
         record::ActiveModel {
             id: Set(id),
-            body: Set(row.body.clone()),
-            flags: Set(row.flags.clone()),
-            deleted: Set(row.deleted),
-            ..Default::default()
+            kind: Set("artifact".into()),
+            parent: Set(Some(project)),
+            body: Set(body),
+            revision: Set(1),
+            started: Set(false),
+            deleted: Set(false),
+            active: Set(false),
+            flags: Set(json!({})),
         }
-        .update(&transaction)
+        .insert(&transaction)
         .await?;
+    }
+    for row in rows.values() {
+        if !matches!(row.kind.as_str(), "watch" | "icon") {
+            document::check_record(&row.kind, &row.body)
+                .map_err(|error| rule(format!("Cannot migrate {}: {}", row.id, error.message)))?;
+        }
+        let mut update = record::Entity::update_many()
+            .col_expr(record::Column::Body, Expr::value(row.body.clone()))
+            .col_expr(record::Column::Flags, Expr::value(row.flags.clone()))
+            .filter(record::Column::Id.eq(&row.id));
+        if let Some(id) = knowledge_ids
+            .get(&row.id)
+            .or_else(|| worker_ids.get(&row.id))
+        {
+            update = update.col_expr(record::Column::Id, Expr::value(id.clone()));
+            history::Entity::update_many()
+                .col_expr(history::Column::Target, Expr::value(id.clone()))
+                .filter(history::Column::Target.eq(&row.id))
+                .exec(&transaction)
+                .await?;
+        }
+        update.exec(&transaction).await?;
     }
     Ok((transaction, true))
 }
 
-fn translate_body(kind: &str, body: &mut Value) -> Result<()> {
-    let fields = body
-        .as_object_mut()
-        .ok_or_else(|| invalid("Invalid stored TTJ record"))?;
-    if matches!(kind, "task" | "ticket" | "job")
-        && let Some(objective) = fields.remove("objective")
+fn fresh_id(prefix: &str) -> String {
+    let series = uuid::Uuid::new_v4().simple().to_string();
+    format!("{prefix}-{}-1", &series[..8])
+}
+
+fn rename(value: &mut Value, before: &str, after: &str) {
+    if let Some(fields) = value.as_object_mut()
+        && let Some(field) = fields.remove(before)
     {
-        fields.entry("title").or_insert(objective);
+        fields.entry(after).or_insert(field);
     }
+}
+
+fn remove(value: &mut Value, keys: &[&str]) {
+    if let Some(fields) = value.as_object_mut() {
+        for key in keys {
+            fields.remove(*key);
+        }
+    }
+}
+
+fn translate_body(
+    kind: &str,
+    body: &mut Value,
+    flags: &Value,
+    knowledge_ids: &BTreeMap<String, String>,
+) -> Result<()> {
+    rename(body, "scope_paths", "paths");
     match kind {
-        "task" => {
-            let legacy = fields.remove("handoff").filter(|value| !value.is_null());
-            if legacy.is_some() || fields.contains_key("handoffs") {
-                let handoffs = fields.entry("handoffs").or_insert_with(|| json!([]));
-                let handoffs = handoffs
-                    .as_array_mut()
-                    .ok_or_else(|| invalid("Invalid handoffs"))?;
-                if let Some(legacy) = legacy {
-                    handoffs.insert(0, legacy);
-                }
-                for handoff in handoffs {
-                    handoff
-                        .as_object_mut()
-                        .ok_or_else(|| invalid("Invalid handoff"))?
-                        .remove("session_id");
+        "ticket" => {
+            for (before, after) in [
+                ("task_id", "task"),
+                ("worker_id", "worker"),
+                ("cancel_reason", "reason"),
+                ("jobs_appended", "appended"),
+            ] {
+                rename(body, before, after);
+            }
+            if let Some(refs) = body.get_mut("refs").and_then(Value::as_array_mut) {
+                for reference in refs {
+                    rename(reference, "ticket_id", "ticket");
                 }
             }
+            remove(body, &["resume", "artifacts"]);
         }
-        "ticket" => {
-            fields.remove("session_id");
-        }
+        "task" => remove(body, &["resume", "handoff", "handoffs"]),
+        "job" => remove(body, &["run", "artifacts"]),
         "knowledge" => {
-            fields.remove("applies_to");
-            if let Some(basis) = fields.remove("basis").filter(|value| !value.is_null()) {
-                let basis = basis
-                    .as_str()
-                    .ok_or_else(|| invalid("Invalid Knowledge basis"))?;
-                let content = fields
-                    .get("content")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| invalid("Invalid Knowledge content"))?;
-                if !basis.is_empty() {
-                    fields.insert(
-                        "content".into(),
-                        json!(format!("{content}\n\n根拠\n{basis}")),
-                    );
+            rename(body, "prev_id", "prev");
+            rename(body, "supersedes", "prev");
+            if matches!(body["status"].as_str(), Some("supersed" | "superseded")) {
+                body["status"] = json!("replaced");
+            }
+            for field in ["id", "prev"] {
+                if let Some(id) = body[field].as_str().and_then(|id| knowledge_ids.get(id)) {
+                    body[field] = json!(id);
                 }
             }
         }
         "run" => {
-            fields.remove("progress");
-            fields.remove("is_command");
+            if let Some(wait) = body.get_mut("wait") {
+                remove(wait, &["resume_point"]);
+                if let Some(watch) = wait.get_mut("watch") {
+                    rename(watch, "dedup_key", "key");
+                }
+            }
+        }
+        "watch" => {
+            rename(body, "ticket_id", "ticket");
+            rename(body, "job_id", "job");
+        }
+        "finding" => {
+            rename(body, "seen_count", "count");
+            rename(body, "disposition_reason", "reason");
+            let mut tickets = Vec::new();
+            for field in [
+                "source_ticket_id",
+                "first_ticket_id",
+                "last_seen_ticket_id",
+                "last_ticket_id",
+                "linked_ticket_id",
+            ] {
+                if let Some(id) = body[field].as_str()
+                    && !tickets.iter().any(|ticket| ticket == id)
+                {
+                    tickets.push(id.to_owned());
+                }
+            }
+            if !tickets.is_empty() {
+                body["tickets"] = json!(tickets);
+            }
+            remove(
+                body,
+                &[
+                    "source_ticket_id",
+                    "first_ticket_id",
+                    "last_seen_ticket_id",
+                    "last_ticket_id",
+                    "linked_ticket_id",
+                    "first_seen_at",
+                    "last_seen_at",
+                ],
+            );
         }
         _ => {}
+    }
+    if matches!(kind, "ticket" | "job") && body["status"] == "blocked" && body["block"].is_null() {
+        body["block"] = json!(flags["block_kind"].as_str().unwrap_or("dependency"));
+    }
+    if let Some(ids) = body.get_mut("knowledges").and_then(Value::as_array_mut) {
+        for value in ids {
+            if let Some(id) = value.as_str().and_then(|id| knowledge_ids.get(id)) {
+                *value = json!(id);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn ensure_read_indexes(db: &DatabaseConnection) -> Result<()> {
+    use crate::entity::{active_task_status, json_text, physical_task_predicate};
+    use sea_orm::ConnectionTrait;
+
+    let backend = db.get_database_backend();
+    for statement in [
+        "CREATE INDEX IF NOT EXISTS ttj_records_kind_parent_deleted_id ON ttj_records (kind, parent, deleted, id)".into(),
+        "CREATE INDEX IF NOT EXISTS ttj_records_kind_deleted_id ON ttj_records (kind, deleted, id)".into(),
+        "CREATE INDEX IF NOT EXISTS ttj_history_project_id ON ttj_history (project, id)".into(),
+        "CREATE INDEX IF NOT EXISTS ttj_history_target_id ON ttj_history (target, id)".into(),
+        format!("CREATE INDEX IF NOT EXISTS ttj_records_kind_parent_status ON ttj_records (kind, parent, deleted, {}, id)", json_text(backend, "body", "status")),
+        format!("CREATE INDEX IF NOT EXISTS ttj_records_finding_fingerprint ON ttj_records (kind, parent, deleted, {})", json_text(backend, "body", "fingerprint")),
+        format!("CREATE INDEX IF NOT EXISTS ttj_records_run_order ON ttj_records (kind, parent, deleted, (COALESCE(CAST({} AS BIGINT), 0)), id)", json_text(backend, "flags", "order")),
+        format!("CREATE INDEX IF NOT EXISTS ttj_records_active_tasks ON ttj_records (kind, parent, deleted, ({}), id)", active_task_status(backend)),
+        format!("CREATE INDEX IF NOT EXISTS ttj_history_physical_tasks ON ttj_history (project, id) WHERE {}", physical_task_predicate(backend)),
+        format!("CREATE INDEX IF NOT EXISTS ttj_records_pending_watch ON ttj_records (kind, deleted, id) WHERE kind = 'run' AND {} IS NOT NULL AND {} IS NULL",
+            json_text(backend, "body", "wait,watch,kind"), json_text(backend, "body", "wait,resolved")),
+    ] {
+        db.execute_unprepared(&statement).await?;
     }
     Ok(())
 }

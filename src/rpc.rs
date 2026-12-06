@@ -1,4 +1,4 @@
-use crate::{PROTOCOL, store::Store, supported_protocol};
+use crate::{PROTOCOL_VERSION, store::Store, supported_protocol};
 use serde_json::{Value, json};
 
 fn failure(protocol: &str, id: Value, code: i32, message: &str) -> Value {
@@ -7,11 +7,23 @@ fn failure(protocol: &str, id: Value, code: i32, message: &str) -> Value {
 pub async fn dispatch(store: &Store, wire: &str) -> Option<Value> {
     let request: Value = match serde_json::from_str(wire) {
         Ok(v) => v,
-        Err(_) => return Some(failure(PROTOCOL, Value::Null, -32700, "Parse error")),
+        Err(_) => {
+            return Some(failure(
+                PROTOCOL_VERSION,
+                Value::Null,
+                -32700,
+                "Parse error",
+            ));
+        }
     };
     let requests = if let Some(batch) = request.as_array() {
         if batch.is_empty() {
-            return Some(failure(PROTOCOL, Value::Null, -32600, "Invalid Request"));
+            return Some(failure(
+                PROTOCOL_VERSION,
+                Value::Null,
+                -32600,
+                "Invalid Request",
+            ));
         }
         batch.clone()
     } else {
@@ -28,7 +40,7 @@ pub async fn dispatch(store: &Store, wire: &str) -> Option<Value> {
             || !valid_id
         {
             responses.push(failure(
-                version.unwrap_or(PROTOCOL),
+                version.unwrap_or(PROTOCOL_VERSION),
                 Value::Null,
                 -32600,
                 "Invalid Request",
@@ -48,7 +60,7 @@ pub async fn dispatch(store: &Store, wire: &str) -> Option<Value> {
                 Err(e) => failure(version, id, e.code, &e.message),
             }
         } else {
-            failure(PROTOCOL, id, -32602, "Unsupported TTJ RPC protocol")
+            failure(PROTOCOL_VERSION, id, -32602, "Unsupported TTJ RPC protocol")
         };
         if !notification {
             responses.push(response);

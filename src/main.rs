@@ -1,6 +1,8 @@
+mod work_cli;
+
 use serde_json::{Value, json};
-use ttjcore::{PROTOCOL, autostart, ipc, profile, startup};
-const HELP: &str = "TTJCore: TTJ 1.2.0 local CLI and shared IPC service
+use ttjcore::{PROTOCOL_VERSION, autostart, ipc, profile, startup};
+const HELP: &str = "TTJCore: TTJ 2.0.0 local CLI and shared IPC service
 Usage:
   ttjcore [--profile NAME | --home DIR] ensure
   ttjcore [--profile NAME | --home DIR] autostart register|unregister
@@ -12,6 +14,18 @@ Usage:
   ttjcore call METHOD [--params JSON | --file FILE]
   ttjcore rpc
   ttjcore watch TICKET [--osc7501]
+  ttjcore work list [--project ID] [--active]
+  ttjcore work brief TICKET-OR-JOB
+  ttjcore work quick-start --project ID --worker ID --title TEXT --criteria TEXT [--criteria TEXT ...] [--exclusion TEXT ...] [--permission TEXT ...] [--noask]
+  ttjcore work start TICKET-OR-JOB --actor ID
+  ttjcore work done JOB --actor ID --result TEXT [--artifact URI ...] [--complete-task]
+  ttjcore work block ID --actor ID --category KIND --reason TEXT
+  ttjcore work wait|handoff|finding|artifact|watch|board --help
+  ttjcore finding report --project ID --actor ID --kind issue|proposal --summary TEXT [--path PATH ...] [--detail TEXT] [--ticket ID]
+  ttjcore finding list --project ID [--status STATUS]
+  ttjcore icons list [--project ID]
+  ttjcore watch list [--project ID] [--active]
+Work, Finding, icons and Watch list commands accept --json.
   ttjcore export PROJECT (--file FILE | --directory DIR)
   ttjcore import --file FILE [--file FILE ...] --actor JSON [--reason TEXT] [--operation ID]
 Environment:
@@ -56,7 +70,7 @@ async fn run() -> std::result::Result<(), String> {
         startup::ensure_profile(&home, args.len() == 2)
             .await
             .map_err(|error| error.to_string())?;
-        println!("{}", json!({"protocol":PROTOCOL,"ready":true}));
+        println!("{}", json!({"protocol":PROTOCOL_VERSION,"ready":true}));
         return Ok(());
     }
     if matches!(command, "--help" | "-h" | "help") {
@@ -70,7 +84,7 @@ async fn run() -> std::result::Result<(), String> {
     if command == "methods" {
         println!(
             "{}",
-            json!({"protocol":PROTOCOL,"result":ttjcore::store::discover()})
+            json!({"protocol":PROTOCOL_VERSION,"result":ttjcore::store::discover()})
         );
         return Ok(());
     }
@@ -81,7 +95,7 @@ async fn run() -> std::result::Result<(), String> {
         let (migrated, was_running) = startup::migrate(&home).await?;
         println!(
             "{}",
-            json!({"protocol":PROTOCOL,"migrated":migrated,"was_running":was_running})
+            json!({"protocol":PROTOCOL_VERSION,"migrated":migrated,"was_running":was_running})
         );
         return Ok(());
     }
@@ -93,7 +107,10 @@ async fn run() -> std::result::Result<(), String> {
             .await
             .map_err(|error| error.to_string())?;
         if command == "init" {
-            println!("{}", json!({"protocol":PROTOCOL,"initialized":true}));
+            println!(
+                "{}",
+                json!({"protocol":PROTOCOL_VERSION,"initialized":true})
+            );
             return Ok(());
         }
         return Ok(());
@@ -113,11 +130,19 @@ async fn run() -> std::result::Result<(), String> {
             _ => return Err("Use autostart register|unregister".into()),
         };
         autostart::update(&home, register).map_err(|error| error.to_string())?;
-        println!("{}", json!({"protocol":PROTOCOL,"registered":register}));
+        println!(
+            "{}",
+            json!({"protocol":PROTOCOL_VERSION,"registered":register})
+        );
         return Ok(());
     }
     if command == "rpc" {
         return ipc::bridge(&home).await.map_err(|e| e.to_string());
+    }
+    if matches!(command, "work" | "finding" | "icons")
+        || command == "watch" && args.get(1).is_some_and(|arg| arg == "list")
+    {
+        return work_cli::run(&home, command, &args[1..]).await;
     }
     if command == "watch" {
         if args.len() < 2 || args.len() > 3 || args.len() == 3 && args[2] != "--osc7501" {
@@ -131,7 +156,7 @@ async fn run() -> std::result::Result<(), String> {
         if args.len() != 4 || !matches!(args[2].as_str(), "--file" | "--directory") {
             return Err("Use export PROJECT (--file FILE | --directory DIR)".into());
         }
-        let response = ipc::call(&home, json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"document.export","params":{"project":args[1]}})).await.map_err(|e| e.to_string())?;
+        let response = ipc::call(&home, json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":1,"method":"document.export","params":{"project":args[1]}})).await.map_err(|e| e.to_string())?;
         if let Some(error) = response.get("error") {
             return Err(error.to_string());
         }
@@ -142,7 +167,7 @@ async fn run() -> std::result::Result<(), String> {
         } else {
             document.write_split(&args[3]).map_err(|e| e.message)?;
         }
-        println!("{}", json!({"protocol":PROTOCOL,"exported":true}));
+        println!("{}", json!({"protocol":PROTOCOL_VERSION,"exported":true}));
         return Ok(());
     }
     if command == "import" {
@@ -165,7 +190,7 @@ async fn run() -> std::result::Result<(), String> {
             return Err("import requires at least one --file".into());
         }
         params["documents"] = json!(documents);
-        let response = ipc::call(&home, json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":"document.import","params":params})).await.map_err(|e| e.to_string())?;
+        let response = ipc::call(&home, json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":1,"method":"document.import","params":params})).await.map_err(|e| e.to_string())?;
         println!("{response}");
         if response.get("error").is_some() {
             std::process::exit(2);
@@ -188,7 +213,7 @@ async fn run() -> std::result::Result<(), String> {
         _ => return Err("Use --params JSON or --file FILE".into()),
     };
     let request =
-        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":method,"params":params});
+        json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":1,"method":method,"params":params});
     let response = ipc::call(&home.clone(), request)
         .await
         .map_err(|e| e.to_string())?;

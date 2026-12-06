@@ -67,3 +67,21 @@ pub mod meta {
     pub enum Relation {}
     impl ActiveModelBehavior for ActiveModel {}
 }
+
+pub(crate) fn json_text(db: sea_orm::DbBackend, field: &str, path: &str) -> String {
+    match db {
+        sea_orm::DbBackend::Postgres => format!("({field} #>> '{{{path}}}')"),
+        _ => format!("json_extract({field}, '$.{}')", path.replace(',', ".")),
+    }
+}
+
+pub(crate) fn active_task_status(db: sea_orm::DbBackend) -> String {
+    let status = json_text(db, "body", "status");
+    format!("COALESCE({status}, '') NOT IN ('completed', 'canceled')")
+}
+
+pub(crate) fn physical_task_predicate(db: sea_orm::DbBackend) -> String {
+    let kind = json_text(db, "\"after\"", "kind");
+    let physical = json_text(db, "\"after\"", "physical");
+    format!("event = 'record.deleted' AND {kind} = 'task' AND CAST({physical} AS BOOLEAN) = TRUE")
+}

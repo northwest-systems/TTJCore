@@ -3,3 +3,4 @@
 *.sqlite-*
 .env
 .env.*
+examples/external-runner/__pycache__/
