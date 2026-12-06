@@ -1,127 +1,72 @@
-# TTJCore 外側ランナー（リファレンス実装）
+# TTJCore 外側ランナー
 
-TTJCore の **外側** で `work brief` 注入・`work done` 記録・独立検証ループを代行する、差し替え可能なサンプルです。
-GYUMU や各チームの CI / オーケストレーターに置き換える前提で、最小構成（Python 3.10+ 標準ライブラリのみ、Windows / Linux 対応）で書かれています。
+TTJCore の作業ブリーフをコーディングエージェントに渡し、独立検証を経て完了と成果物を記録するサンプルです。Python 3.10 以降の標準ライブラリで動作し、Windows と Unix に対応します。通常の実行には TTJCore と、選んだプリセットに対応する認証済みのエージェント CLI が必要です。
 
-| ファイル | 内容 |
+## 組み込みプリセット
+
+| プリセット | 担当モデル | 上位モデル | 利用枠 |
+|---|---|---|---|
+| `codex`（既定） | `codex:luna` → `gpt-6-luna` | `codex:sol` → `gpt-6.2-sol` | Codex |
+| `claude` | `claude:haiku` → `haiku` | `claude:opus` → `opus` | Claude Code |
+| `agy` | `agy:sonnet` → `claude-sonnet-5-5-medium` | `agy:neon` → `gemini-4-neon-high` | 担当は Claude & GPT 枠、上位は Gemini Neon 枠 |
+
+`agy:carbon` は `gemini-4-carbon-medium`、`agy:opus` は `claude-opus-5-5-high` を指定します。各プロバイダーのモデル名は `provider:モデル名` で直接指定できます。エージェントの実行ファイルを指定するには `CODEX_BIN`、`CLAUDE_BIN`、`AGY_BIN` を設定します。
+
+## CLI の使い方
+
+リポジトリ直下で実行します。TTJCore の既定バイナリは `target/debug/ttjcore`（Windows は `.exe`）です。手元にバイナリがある場合は `--binary` で指定できます。ソースから用意する場合は Rust ツールチェーンの Cargo で `cargo build --locked` を実行します。
+
+```sh
+python -B examples/external-runner/runner.py --list-presets
+python -B examples/external-runner/runner.py --plan examples/external-runner/sample-plan.json --preset agy --dry-run
+```
+
+`--dry-run` は JSON で計画、アダプターの引数配列、検証コマンドを表示します。`<schema-file>` と `<out-file>` には実行時に一時ファイルのパスが入ります。プレビューでは TTJCore とエージェント CLI の起動を省略します。
+
+以下の例では各試行後に `release-checklist.md` の存在を確認します。実際の計画では、完了条件に合うコマンドに置き換えてください。
+
+```sh
+python -B examples/external-runner/runner.py --plan examples/external-runner/sample-plan.json --preset codex --verify-cmd "python -c \"from pathlib import Path; assert Path('release-checklist.md').is_file()\""
+python -B examples/external-runner/runner.py --plan examples/external-runner/sample-plan.json --preset claude --verify-cmd "python -c \"from pathlib import Path; assert Path('release-checklist.md').is_file()\""
+python -B examples/external-runner/runner.py --plan examples/external-runner/sample-plan.json --preset agy --verify-cmd "python -c \"from pathlib import Path; assert Path('release-checklist.md').is_file()\""
+python -B examples/external-runner/runner.py --plan examples/external-runner/sample-plan.json --agent codex:luna --escalation agy:neon --verify-cmd "python -c \"from pathlib import Path; assert Path('release-checklist.md').is_file()\""
+```
+
+PowerShell では上の検証コマンドを `--verify-cmd 'python -c "from pathlib import Path; assert Path(''release-checklist.md'').is_file()"'` と指定できます。検証にシェルが不要なら、Python API の `CommandVerifierAdapter` に引数の配列を渡せます。
+
+- `--agent` と `--escalation` はプリセットの各モデルを上書きします。`--no-escalation` は上位への切替を無効にします。既定では `--escalate-after 2` 回の検証失敗で切り替え、`--max-attempts 4` 回で打ち切ります。
+- `--workdir` はエージェントの作業ディレクトリです。既定はカレントディレクトリです。`--home` は TTJCore のプロファイルを指定します。省略時は通常の設定を使います。
+- `--verify-cmd` はシェルで実行します。終了コード 0 で合格となり、それ以外では出力の末尾を差し戻しに使います。省略時は警告を表示し、独立検証を省略します。
+- Codex は既定で `--approve-for-me` を使います。`--codex-sandbox workspace-write` のように指定すると、指定したサンドボックスで実行します。Claude の既定は `acceptEdits` です。agy の既定では `--dangerously-skip-permissions` が渡され、権限確認を省略します。
+
+## 計画ファイル
+
+[sample-plan.json](sample-plan.json) をコピーし、UTF-8 の JSON として編集します。例ではチェックリストの作成と切り戻し手順の追記を順に行います。
+
+| フィールド | 内容 |
 |---|---|
-| `runner.py` | `TtjCoreClient` / 差し替え用インターフェース / `ExternalRunner` / `--demo` |
-| `test_runner.py` | 実機 `ttjcore` を一時ホームで起動する `unittest` |
+| `project`、`worker`、`actor` | TTJCore のプロジェクト、ワーカー、操作主体の ID |
+| `stages` | 実行順に並べたステージの配列 |
+| `title`、`criteria` | 各ステージの件名と完了条件（文字列の配列） |
+| `exclusions`、`permissions` | 作業対象外と許可事項（省略可能、文字列の配列） |
+| `noask` | TTJCore に渡す真偽値（既定は `false`） |
+| `workspace` | ステージの検証コマンドを実行するディレクトリ（省略可能、相対パスは `--workdir` 基準） |
 
-## 責務境界：なぜコアに入れず外側に置くのか
+ランナーは作業範囲外の発見を Finding として記録し、TTJCore が重複を抑止します。エージェントが `blocked_question` を返すと、該当の Job を `ambiguity` で停止します。検証合格後に `work done` で結果と成果物を記録します。試行上限までに合格できなければ `defect` で停止します。
 
-- TTJCore 本体は **状態・契約・イベントの永続コア**。プロセスを起動せず、モデルも呼ばない。
-- LLM に `ttjcore` CLI を手打ちさせると、シェル往復と引数ミスのリトライでトークンが増える。
-- そこで「どのモデルをどう呼ぶか」「何で検証するか」「何回で上位へ上げるか」という **運用ポリシー** は外側に出し、コアは契約と記録だけを担う。
-  ポリシーは組織ごとに異なるため、コアに固定せず差し替え可能にしている。
-- 実測（参考）：CLI リトライ 0 回、上位モデル消費 87.2% 削減。
+## Python で差し替える
 
-| 層 | 担当 |
-|---|---|
-| TTJCore コア（`src/`） | Task/Ticket/Job・Finding・Watch の永続化、遷移検証、brief 生成、重複 Finding 抑止 |
-| 外側ランナー（本サンプル） | CLI 呼び出し、brief 注入、モデル呼び出し、記録の代行、検証ループ、エスカレーション |
+`runner.py` のインターフェースを実装し、`ExternalRunner(client, agent, verifier, escalation_agent=upper, policy=policy)` に渡します。`runner.run(stages)` はステージごとの状態、使用モデル、成果物、Finding 件数、TTJCore CLI の実行回数を含む `RunSummary` を返します。
 
-## 利用フロー
+- `AgentAdapter.implement(brief_text, stage_spec)` は `AgentOutcome(result, artifacts, findings, blocked_question)` を返します。Finding は `kind`（`issue` または `proposal`）、`summary`、`paths`、任意の `detail` を持ちます。任意の CLI を使う場合は `SubprocessAgentAdapter(["my-agent", "--json"])` または `--agent "cmd:my-agent --json"` を使えます。stdin は `brief` と `stage` を含む JSON、stdout は結果の JSON です。
+- `VerifierAdapter.verify(work_summary, diff_or_workspace)` は `VerifyOutcome(passed, missing, unauthorized, feedback)` を返します。独立レビューやテスト結果を使えます。`missing` または `unauthorized` があれば差し戻します。
+- `EscalationPolicy.should_escalate(attempt, verify_outcome)` と `max_attempts()` で、上位への切替条件と総試行回数を指定します。
 
-```mermaid
-flowchart TD
-    A["① 上位モデルが計画 (StageSpec 群)"] --> B["② ランナー: quick-start で起票 + work brief 注入"]
-    B --> C["③ AgentAdapter: 担当モデルが実装に専念 (CLI 手打ち不要)"]
-    C -->|blocked_question| X["work block --category ambiguity で安全停止 (推測続行しない)"]
-    C --> D["④ ランナー: finding report 代行 (重複は Core が抑止)"]
-    D --> E["⑤ VerifierAdapter: 独立検証"]
-    E -->|PASS| F["work done --result --artifact を記録"]
-    E -->|FAIL| G{"EscalationPolicy.should_escalate?"}
-    G -->|No| H["フィードバック付きで差し戻し"] --> C
-    G -->|Yes| I["上位モデルの AgentAdapter へ切替"] --> C
-    E -->|"試行上限超過"| Y["work block --category defect で停止"]
+## デモとテスト
+
+```sh
+python -B examples/external-runner/runner.py --demo
+python -B -m unittest discover -s examples/external-runner -v
 ```
 
-> **補足（実装上の順序）**：`work done` は Job を終端状態にするため、本サンプルでは **独立検証 PASS 後に 1 回だけ** 記録します。
-> `finding report` は実装直後（検証前）に代行記録します。
-
-## 差し替えポイント
-
-すべて `runner.py` の抽象基底クラスです。`ExternalRunner(client, agent, verifier, escalation_agent=..., policy=...)` に渡します。
-
-### AgentAdapter（実装モデルの呼び出し方）
-
-`implement(brief_text, stage_spec) -> AgentOutcome(result, artifacts, findings, blocked_question)`
-
-```python
-import subprocess
-from runner import AgentAdapter, AgentOutcome, StageSpec
-
-class CommandAgent(AgentAdapter):
-    name = "implementation"
-    def implement(self, brief_text: str, stage_spec: StageSpec) -> AgentOutcome:
-        p = subprocess.run(["my-agent", "--json"], input=brief_text,
-                           capture_output=True, text=True, encoding="utf-8")
-        data = parse_my_json(p.stdout)   # 自前でパース
-        return AgentOutcome(result=data["summary"], artifacts=data["files"],
-                            findings=data.get("out_of_scope", []),
-                            blocked_question=data.get("question"))
-```
-
-任意の CLI を使うだけなら同梱の `SubprocessAgentAdapter(["my-agent", "--json"])` が使えます。
-stdin に `{"brief","stage"}` を渡し、stdout の `{"result","artifacts","findings","blocked_question"}` を読みます。
-
-`findings` の要素は `{"kind": "issue|proposal", "summary": "...", "paths": ["path"], "detail": "..."}` です。
-`blocked_question` を返すと、ランナーは推測続行せず `work block --category ambiguity` で停止します。
-
-### VerifierAdapter（独立検証）
-
-`verify(work_summary, diff_or_workspace) -> VerifyOutcome(passed, missing, unauthorized, feedback)`
-
-```python
-import subprocess
-from runner import VerifierAdapter, VerifyOutcome
-
-class PytestVerifier(VerifierAdapter):
-    def verify(self, work_summary, diff_or_workspace):
-        p = subprocess.run(["python", "-m", "pytest", "-q"], cwd=diff_or_workspace,
-                           capture_output=True, text=True)
-        if p.returncode == 0:
-            return VerifyOutcome(passed=True)
-        return VerifyOutcome(passed=False, missing=["テスト失敗"], feedback=p.stdout[-800:])
-```
-
-FIDEL やレビューア用モデルも同じ形です。`missing` / `unauthorized` が空でなければ FAIL 扱いになります。
-`StageSpec.workspace` が `diff_or_workspace` に渡ります。
-
-### EscalationPolicy（差し戻し上限・上位切替条件）
-
-```python
-from runner import EscalationPolicy, ExternalRunner
-
-class EscalateOnUnauthorized(EscalationPolicy):
-    def should_escalate(self, attempt, verify_outcome):
-        return bool(verify_outcome.unauthorized) or attempt >= 2
-    def max_attempts(self):
-        return 3
-
-runner = ExternalRunner(client, CommandAgent(), PytestVerifier(),
-                        escalation_agent=ReviewAgent(),   # 上位モデル
-                        policy=EscalateOnUnauthorized())
-summary = runner.run(plan)
-```
-
-既定の `ThresholdEscalationPolicy(escalate_after=2, total_attempts=4)` は、2 回連続 FAIL で上位へ切り替え、総試行 4 回で打ち切ります。
-打ち切り時は `work block --category defect` で停止し、完了扱いにはしません。
-
-## 実行サマリ
-
-`runner.run(plan)` は `RunSummary`（CLI 成功/失敗回数、`cli_retries`（常に 0）、成果物、Finding 報告数・重複抑止数、`escalated`、ステージ別結果）を返します。
-
-## 実行方法
-
-```
-cargo build --locked
-python examples/external-runner/runner.py --demo
-python -m unittest discover -s examples/external-runner -v
-```
-
-バイナリの場所は環境変数 `TTJCORE_BIN` でも指定できます（Linux は `target/debug/ttjcore`）。
-テストとデモは一時ホームディレクトリで Core を起動し、終了時に停止・削除します。
-
-The runner writes TTJ 2.0.0 records. On completion, `--artifact` registers Project Artifacts and stores their IDs in `Job.evidence`. Finding reports use `paths` and ordered `tickets`. The demo reports `cli_retries` as zero for both stages.
+デモと結合テストは一時プロファイルで実際の TTJCore を起動し、終了時に停止します。テスト用のバイナリは `TTJCORE_BIN` で指定できます。エージェント CLI のテストは Python の代替プロセスを使うため、エージェントのインストールや認証は不要です。
