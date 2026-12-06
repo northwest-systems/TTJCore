@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>TTJCore スキーマ・操作ガイド</title>
+<style>
+:root{--paper:#f6f4ed;--white:#fffefa;--ink:#172822;--muted:#4f6259;--line:#cbd4c6;--dark:#15342c;--green:#087055;--mint:#e4f1e7;--lime:#d8f575;--gold:#fcf1d7;--blue:#315c70}
+*{box-sizing:border-box}html{scroll-padding-top:18px}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.62 "Yu Gothic UI","Hiragino Kaku Gothic ProN",Meiryo,sans-serif}a{color:inherit}code,pre,.mono,.num{font-family:"Cascadia Code",Consolas,monospace}button,select{font:inherit}a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--green);outline-offset:3px}h1,h2,h3,h4,p{margin:0}p,li,td,th,dd{overflow-wrap:anywhere}figure{margin:0}button{cursor:pointer}button,a,select,summary{-webkit-tap-highlight-color:#d8f575}svg{display:block;width:100%;height:auto;color:var(--ink)}[hidden]{display:none!important}
+.shell{width:min(1152px,calc(100% - 64px));margin-inline:auto}.site-head{background:var(--white);border-bottom:1px solid var(--line)}.site-head .shell{display:flex;min-height:63px;align-items:center;justify-content:space-between;gap:18px}.brand{font-weight:800;text-decoration:none;letter-spacing:.03em;display:inline-flex;align-items:center;gap:10px}.brand-icon{display:grid;grid-template-columns:repeat(2,6px);gap:2px;padding:7px;background:var(--dark)}.brand-icon i{width:6px;height:6px;background:var(--lime)}.brand-icon i:last-child{opacity:.38}.nav{display:flex;gap:23px;flex-wrap:wrap;font-size:13px;font-weight:700}.nav a{text-decoration:none}.nav a:hover,.jump a:hover{text-decoration:underline;color:var(--green)}
+.hero{background:var(--dark);color:#f7fbf4;border-bottom:4px solid var(--lime)}.hero-inner{position:relative;min-height:258px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:center;padding-block:32px 34px}.eyebrow,.kicker{font-size:12px;letter-spacing:.12em;font-weight:800}.eyebrow{color:var(--lime)}h1{font-size:clamp(32px,5vw,57px);line-height:1.11;margin-block:12px 12px;letter-spacing:-.045em}.hero p{color:#e2eee6;font-size:16px}.hero-tag{border-left:1px solid #729284;padding-left:25px}.hero-tag span{display:block;color:#b1cbbb;font-size:12px;margin-bottom:4px}.hero-tag code{font-size:14px;overflow-wrap:anywhere}.hero-tag .version{display:inline-block;background:var(--lime);color:var(--dark);font-size:12px;font-weight:800;padding:3px 8px;margin-top:12px}
+main{padding-bottom:44px}.section{margin-top:48px}.section-head{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:15px;margin-bottom:15px}.section-head .num{margin-top:6px;background:var(--dark);color:var(--lime);font-size:15px;padding:4px 8px}h2{font-size:31px;line-height:1.24;letter-spacing:-.035em}.section-head p{font-size:14px;color:var(--muted);margin-top:4px}.frame{border:1px solid var(--line);background:var(--white)}.diagram{padding:10px 12px;background-image:linear-gradient(90deg,#e2e8df66 1px,transparent 1px),linear-gradient(#e2e8df66 1px,transparent 1px);background-size:24px 24px}.legend{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;border-bottom:1px solid var(--line);padding:9px 15px;background:var(--white);font-size:12px;color:var(--muted)}.legend b{color:var(--ink)}.swatch{display:inline-block;border-top:2px solid var(--green);width:20px;vertical-align:middle;margin-right:6px}.dash{border-top-style:dashed;border-top-color:var(--blue)}
+.svg-edge{stroke:var(--green);stroke-width:1.7;vector-effect:non-scaling-stroke}.svg-edge.ref{stroke:var(--blue);stroke-dasharray:2 4}.svg-text{font-weight:700}.svg-small{font-size:12px;fill:var(--muted)}.svg-mono{font-family:Consolas,monospace}.svg-title{font-weight:800}.svg-cap{font-size:11px;fill:var(--green);font-weight:800;letter-spacing:.05em}
+.grid-two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}.info{background:var(--white);border:1px solid var(--line);padding:13px 16px}.info h3{font-size:16px;margin-bottom:5px}.info ul,.notes{margin:5px 0 0;padding-left:19px}.info li,.notes li{margin-block:4px}.info code{font-size:13px}
+.controls{padding:12px;display:flex;gap:6px;flex-wrap:wrap}.controls button{background:var(--white);border:1px solid var(--line);color:var(--dark);padding:5px 12px;font-size:13px;font-weight:750}.controls button[aria-pressed=true]{background:var(--dark);border-color:var(--dark);color:var(--lime)}.controls button:hover{border-color:var(--green)}.jump{border-top:1px solid var(--line);padding:9px 13px;display:flex;gap:6px 14px;flex-wrap:wrap;font-size:13px}.jump strong{color:var(--muted)}.jump a{color:var(--green);text-underline-offset:3px}.filter-state{padding:0 13px 9px;color:var(--muted);font-size:12px}
+.cards{display:grid;gap:17px;margin-top:14px}.card{border:1px solid var(--line);background:var(--white);scroll-margin-top:3px}.card-head{background:var(--dark);color:var(--white);display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 17px;border-left:5px solid var(--lime)}.card-head h3{font-size:24px;font-weight:800;line-height:1.1;letter-spacing:-.02em}.card-head p{color:#dbede2;font-size:13px;margin-top:4px}.badge{display:inline-block;padding:2px 6px;background:#edf0e9;color:#344b40;font-size:11px;font-weight:750;line-height:1.4;white-space:normal;overflow-wrap:anywhere}.badge.prefix,.badge.editable{background:#e0f3e4;color:#12563c}.badge.required{background:var(--gold);color:#674513}.badge.action{background:#dfebf7;color:#21486b}
+.badge.immutable{background:#edf0e9;color:#344b40}
+.badge.children{background:#eee6f8;color:#563679}
+.badge.output{background:#e1eff0;color:#24545a}
+.badge.automatic{background:#f5efd9;color:#5c4d22}.card-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,407px)}.card-grid>div{padding:13px 16px;min-width:0}.card-grid>div+div{border-left:1px solid var(--line)}h4{font-size:13px;margin:0 0 6px;color:var(--green)}.schema-table,.compare-table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}th,td{border-bottom:1px solid #e1e5dc;padding:6px 8px;vertical-align:top;text-align:left}th{background:#eef3e9;color:var(--dark);font-size:12px}.schema-table .dtype{color:var(--muted);font-size:10px}.schema-table tr:last-child td,.compare-table tr:last-child td{border-bottom:0}.notes{font-size:13px}.spec-note{border-left:3px solid var(--green);background:var(--mint);padding:8px 12px;margin:10px 0 0;font-size:13px}.spec-note p{margin-block:3px}.comp-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line)}.comp-grid article{padding:12px 14px;min-width:0}.comp-grid article+article{border-left:1px solid var(--line)}.comp-grid h3{font-size:15px;margin-bottom:5px}.comp-grid ul{font-size:13px;margin:0;padding-left:17px}.compare-table thead th:first-child{width:15%}.compare-table td,.compare-table th{padding:8px 11px}.compare-table td:first-child{font-weight:700}.source{margin-top:27px;padding:13px 16px}.source summary{cursor:pointer;font-weight:750}.source ul{padding-left:18px;font-size:13px}.site-foot{border-top:1px solid var(--line);padding:17px 0;color:var(--muted);font-size:12px}.site-foot .shell{display:flex;justify-content:space-between;gap:12px}
+@media(max-width:820px){.shell{width:calc(100% - 36px)}.hero-inner{grid-template-columns:1fr;min-height:0}.hero-tag{padding-left:12px}.nav{gap:10px}.card-grid,.grid-two,.comp-grid{grid-template-columns:1fr}.card-grid>div+div,.comp-grid article+article{border-left:0;border-top:1px solid var(--line)}.diagram{padding:4px}.compare-table{font-size:11px}.compare-table td,.compare-table th{padding:5px}}
+@media(max-width:540px){.section{margin-top:31px}.site-head .shell{padding-block:8px;flex-wrap:wrap}.hero-inner{padding-block:21px}h2{font-size:24px}.card-head{align-items:flex-start;flex-direction:column}.card-grid>div{padding:9px}}
+@media(min-width:821px){.diagram>svg{max-width:1100px;margin-inline:auto}}
+.relation-prefix,.relation-label{fill:var(--muted)}
+.relation-label{font-weight:700}
+.field-legend{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.field-legend .badge{margin-right:5px}
+.card-head .card-location{color:var(--lime);font-weight:700}
+.card-storage{padding:6px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.schema-table thead th:nth-child(1){width:23%}
+.schema-table thead th:nth-child(2){width:16%}
+.schema-table thead th:nth-child(3){width:37%}
+.schema-table thead th:nth-child(4){width:11%}
+.schema-table thead th:nth-child(5){width:13%}
+.schema-table tbody th{background:var(--white);font-size:12px;font-weight:700}
+.schema-table tbody tr:last-child th{border-bottom:0}
+.schema-table .field-required,.schema-table .field-edit{padding-inline:4px}
+.schema-table code{overflow-wrap:anywhere}
+@media(max-width:1050px){
+  .card-grid{grid-template-columns:1fr}
+  .card-grid>div+div{border-left:0;border-top:1px solid var(--line)}
+}
+@media(max-width:820px){
+  #architecture-figure,#relations-figure,#views-figure,#runner-figure{max-width:400px;margin-inline:auto}
+}
+@media(max-width:720px){
+  .schema-table,.schema-table tbody{display:block}
+  .schema-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .schema-table tbody tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line);padding:6px 0}
+  .schema-table tbody tr:last-child{border-bottom:0}
+  .schema-table tbody th,.schema-table tbody td{border:0;padding:2px 4px}
+  .schema-table .field-meaning{grid-column:1/-1}
+}
+.db-list{font-size:12px;margin:6px 0 12px}
+.db-list dt{margin-top:7px;font-weight:700;overflow-wrap:anywhere}
+.db-list dd{display:flex;flex-wrap:wrap;gap:3px 8px;margin:2px 0 0}
+.db-list dd span{background:#eef3ec;padding-inline:4px}
+.operations{list-style:none;margin:0 0 11px;padding:0;border-top:1px solid var(--line);font-size:12px;line-height:1.4}
+.operations>li{padding:7px 0;border-bottom:1px solid var(--line)}
+.op-head{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;column-gap:8px}
+.op-head strong{color:var(--dark);font-size:13px}
+.op-output{color:var(--muted);font-size:11px}
+.op-call{display:grid;grid-template-columns:4.3em minmax(0,1fr);gap:1px 5px;margin:4px 0 0}
+.op-call+.op-call{margin-top:5px}
+.op-call dt{font-size:10px;font-weight:700;color:var(--green);align-self:baseline}
+.op-call dd{margin:0;overflow-wrap:anywhere}
+.op-command{background:#eef3e9;padding-inline:3px;font-weight:700}
+.op-extra{grid-column:2;color:var(--muted);font-size:11px}
+.compare-table tbody th{background:var(--white)}
+.compare-table p+p,.runner-tests p+p{margin-top:4px}
+@media(max-width:820px){
+  .compare-table,.compare-table tbody{display:block}
+  .compare-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .compare-table tbody tr{display:block;border-bottom:1px solid var(--line)}
+  .compare-table tbody th,.compare-table tbody td{display:block;width:auto;border:0;padding:6px 12px;font-size:13px}
+  .compare-table tbody th{background:#eef3e9}
+  .compare-table td::before{display:block;content:attr(data-view);font-weight:700;color:var(--green)}
+}
+@media(max-width:540px){
+  .schema-table tbody th{width:auto}
+}
+</style>
+</head>
+<body id="top">
+<header class="site-head"><div class="shell">
+<a class="brand" href="#top"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>TTJCore</a>
+<nav class="nav" aria-label="セクション"><a href="#architecture">構成</a><a href="#relations">関係図</a><a href="#schemas">スキーマ</a><a href="#views">返却ビュー</a><a href="#runner">外部ランナーとテスト</a></nav>
+</div></header>
+<div class="hero"><div class="shell hero-inner">
+<div><div class="eyebrow">TTJ 2.0.0</div><h1>TTJCore スキーマ・操作ガイド</h1><p>作業の登録、実行、成果物の確認に使う確定スキーマと操作を参照できます。</p></div>
+<div class="hero-tag"><span>確定プロトコル</span><code>protocol: "TTJ/2.0.0"</code></div>
+</div></div>
+<main class="shell">
+<section class="section" id="architecture">
+<div class="section-head"><span class="num">01</span><div><h2>入口から、保存先と返却先へ</h2><p>CLI と JSON-RPC から作業を操作し、読み出せます。</p></div></div>
+<figure class="frame" aria-label="TTJCore の全体構成">
+<div class="legend"><b>外側の利用者</b> TTJWeb / 外部ランナー / Watcher <span><i class="swatch"></i>データと操作の経路</span></div>
+<div class="diagram" id="architecture-figure"></div>
+</figure>
+<div class="grid-two">
+<div class="info"><h3>DB 保存の仕組み</h3><div id="wrapper-figure"></div><ul><li><code>parent</code> は親の ID。親がなければ <code>null</code>。</li><li>親の確認は Engine が行う。DB の外部キー制約はない。</li><li><code>flags</code> には制約、順序、表示情報を保存。</li><li>RPC は <code>constraints</code> と <code>display</code> を分けて返す。</li></ul></div>
+<div class="info"><h3>監査と再試行</h3><ul>
+<li><code>ttj_history</code> は操作、実行者、理由を記録。</li><li>履歴には対象、版、更新前後の要約も残る。</li>
+<li><code>ttj_operations</code> は応答を保存。</li><li>同じ操作 ID と要求で再試行すると応答を再利用。</li>
+<li><code>ttj_meta</code> の <code>id = 1</code> はプロトコルを保持。</li><li>この行で同時の書き込みを順番に処理。</li>
+</ul></div>
+</div>
+<details class="info source"><summary>4 テーブルの列と読み取りインデックス</summary><div id="database-details"></div></details>
+</section>
+<section class="section" id="relations">
+<div class="section-head"><span class="num">02</span><div><h2>オブジェクトの関係図</h2><p>どの箱に入るか、どの箱を ID で指すかを確認できます。</p></div></div>
+<figure class="frame" aria-label="12 オブジェクトの所属と参照">
+<div class="legend"><span><i class="swatch"></i><b>実線</b> 中に入る（親から子へ）</span><span><i class="swatch dash"></i><b>点線</b> 参照する（参照元から参照先へ）</span></div>
+<div class="diagram" id="relations-figure"></div>
+</figure>
+</section>
+<section class="section" id="schemas">
+<div class="section-head"><span class="num">03</span><div><h2>オブジェクト別スキーマ</h2><p>各オブジェクトの項目、操作、必須入力、戻り値を確認できます。</p></div></div>
+<div class="frame"><div class="controls" id="object-controls" role="group" aria-label="オブジェクトの表示切替"></div><nav class="jump" id="jump-links" aria-label="オブジェクトへ移動"></nav><div class="filter-state" id="filter-state" aria-live="polite"></div></div>
+<div class="spec-note"><h4>表の読み方</h4>
+<ul class="field-legend">
+<li><span class="badge immutable">定数</span> 作成時に決まり、あとから変わりません。</li>
+<li><span class="badge editable">変数</span> 作成後に更新・状態変更できます。</li>
+<li><span class="badge children">参照値</span> 参照先や保存情報から自動で組み立てます。</li>
+</ul></div>
+<div class="spec-note"><h4>操作の共通ルール</h4>
+<p>RPC の <code>actor</code> には実行者 ID の配列を渡します。</p>
+<p>版の指定が必要な操作には最新の <code>revision</code> を使います。</p>
+<p>完了・取り消し後は通常の <code>update</code> を使えません。</p>
+<p>CLI は <code>--json</code> で、操作一覧に示す戻り値を JSON で返します。</p>
+<p><code>record.name</code> は <code>record</code> 内の <code>name</code> を指します。</p>
+<p>RPC の書き込み結果は <code>value</code> に入り、<code>operation</code> が付きます。</p></div>
+<div class="spec-note"><h4>成果物の登録と参照</h4>
+<p>Artifact は Project に保存。共通ラッパーの <code>kind</code> は <code>artifact</code> です。</p>
+<p>本文の <code>kind</code> はファイルや URL などの成果物種別です。</p>
+<p>正式納品物は Task の <code>artifacts[]</code> に登録済みの ID を指定します。</p>
+<p>Job の完了時は <code>result</code> と <code>evidence[]</code> を同時に保存できます。</p>
+<p>新しい証拠の登録も同じ操作に含められます。Job に保存する証拠は ID です。</p>
+<p>Ticket では <code>refs</code> から関連 Ticket を、親 Task から正式納品物を確認できます。</p></div>
+<div class="spec-note"><h4>作業の状態（WorkStatus）</h4>
+<p>Task・Ticket・Job の既定値は <code>todo</code>（未着手）。</p>
+<p>途中の状態は <code>doing</code>・<code>waiting</code>・<code>paused</code>・<code>blocked</code>。</p>
+<p><code>blocked</code> の分類 <code>block</code> は <code>ambiguity</code>（曖昧さ）・<code>defect</code>（不具合・上限）・<code>dependency</code>（前提不成立）・<code>external</code>（外部要因）。</p>
+<p>最後の状態は <code>completed</code>（完了）と <code>canceled</code>（取り消し）。</p></div>
+<div id="cards" class="cards"></div>
+</section>
+<section class="section" id="views">
+<div class="section-head"><span class="num">04</span><div><h2>同じ作業を、3 つの粒度で返す</h2><p>文書交換、進捗一覧、作業実行で取得できる項目を比較します。</p></div></div>
+<div class="frame comparison">
+<div class="diagram" id="views-figure"></div>
+<div class="comp-grid">
+<article><h3>ExportDocument</h3><ul><li><code>document.export</code>。任意の <code>project</code>・<code>tickets</code> で選択。</li><li>Project に Artifact 本文、Ticket に Job と Run を収録。</li><li>依存関係や実行制約を文書で維持できない場合はエラー。</li></ul></article>
+<article><h3>project.board / SummaryView</h3><ul><li><code>id</code> に Project ID を指定。</li><li>Task を SQL で絞り込み、Job を要約して表示。</li><li>未解決の Run 由来の Watch は別途 <code>watches</code> に含み得る。</li></ul></article>
+<article><h3>ticket.brief / AgentBrief</h3><ul><li><code>id</code> は Ticket または Job。<code>paths</code> は任意。</li><li>選択 Job の本文と最新 Run を返す。他の Job は要約。</li><li><code>context</code> は有効な Knowledge と受取側の Handoff をまとめる。</li></ul></article>
+</div>
+<table class="compare-table" role="table"><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">比較項目</th><th scope="col" role="columnheader">ExportDocument</th><th scope="col" role="columnheader">project.board</th><th scope="col" role="columnheader">ticket.brief</th></tr></thead><tbody role="rowgroup">
+<tr role="row"><th scope="row" role="rowheader">最上位の項目</th><td role="cell" data-view="ExportDocument"><p><code>protocol, workers?, project?, tickets?</code></p></td><td role="cell" data-view="project.board"><p><code>project, tasks, cursor</code></p><p><code>knowledge, watches</code></p><p><code>completed / canceled</code>（終端 Task 件数）</p></td><td role="cell" data-view="ticket.brief"><p><code>project, task, ticket, job, run</code></p><p><code>context, cursor</code></p><p><code>findings, icons?</code></p></td></tr>
+<tr role="row"><th scope="row" role="rowheader">Task / Ticket</th><td role="cell" data-view="ExportDocument"><p>Project の <code>tasks[]</code> に Task 本文。</p><p><code>tickets[]</code> に Ticket 本文と <code>handoff</code>。</p></td><td role="cell" data-view="project.board"><p><code>tasks[].{task,tickets}</code> に格納。</p><p>Task は <code>id, title, status, deadline?</code>。</p><p>Ticket は <code>id, title, status</code>。</p><p><code>task, worker</code> も返す。</p></td><td role="cell" data-view="ticket.brief"><p>親 Task と対象 Ticket の本文を返す。</p><p>受取側の <code>ticket.record.handoff</code> を返す。</p><p>Ticket の <code>record.jobs</code> は要約。</p></td></tr>
+<tr role="row"><th scope="row" role="rowheader">Job / Run</th><td role="cell" data-view="ExportDocument"><p><code>tickets[].jobs[].runs[]</code> に格納。</p><p>再開位置は <code>jobs[].resume</code> に保存。</p><p>待機は <code>runs[].wait</code> に収録。</p></td><td role="cell" data-view="project.board"><p><code>tickets[].{ticket,jobs}</code> に格納。</p><p>Job は <code>id, title, status</code> を含む要約。</p><p>Run の一覧は省略。</p></td><td role="cell" data-view="ticket.brief"><p><code>job</code> は指定 Job または現在の Job。</p><p>再開位置は <code>job.record.resume</code>。</p><p><code>run</code> はその最新 Run。</p><p>該当なしは <code>null</code>。</p></td></tr>
+<tr role="row"><th scope="row" role="rowheader">成果物</th><td role="cell" data-view="ExportDocument"><p><code>project.artifacts[]</code> に Artifact 本文。</p><p>Task は <code>artifacts[]</code>、Job は <code>evidence[]</code> に ID を収録。</p></td><td role="cell" data-view="project.board"><p>Task の <code>artifacts[]</code> に正式納品物の ID。</p><p>Artifact 本文は <code>artifact.get</code> で取得。</p></td><td role="cell" data-view="ticket.brief"><p>親 Task の <code>artifacts[]</code> に正式納品物の ID。</p><p>選択 Job は <code>result</code> と <code>evidence[]</code> を返す。</p></td></tr>
+<tr role="row"><th scope="row" role="rowheader">補助情報</th><td role="cell" data-view="ExportDocument"><p><code>knowledges[]</code> に知識本文と世代。</p></td><td role="cell" data-view="project.board"><p>有効な知識は <code>{id,status,summary}</code>。</p><p>要約は空白を詰めて 160 文字まで。</p></td><td role="cell" data-view="ticket.brief"><p><code>findings</code> は最大 20 件。</p><p><code>{id,kind,status,summary}</code></p><p>要約は 120 文字まで。</p><p><code>icons</code> は Project 登録キーのみ。</p></td></tr>
+<tr role="row"><th scope="row" role="rowheader">取得範囲</th><td role="cell" data-view="ExportDocument"><p>選択範囲の削除されていない箱。</p><p>Worker も収録。</p></td><td role="cell" data-view="project.board"><p>削除・完了・取り消し前の Task。</p><p>完了数は未削除の <code>completed</code>。</p><p>取り消し数は未削除の <code>canceled</code>。</p></td><td role="cell" data-view="ticket.brief"><p>選んだ Ticket の範囲。</p><p>Finding は同じ Project のもの。</p><p>状態は <code>open / triaged / accepted / deferred / dismissed / resolved</code> のうち既定は未解決中心、絞り込み可。</p><p><code>paths</code>・<code>tickets</code> で絞る。</p><p>対象パスのない報告も含む。</p></td></tr>
+</tbody></table>
+<div class="spec-note"><h4>RPC が本文と一緒に返す項目</h4>
+<p><code>kind, record, revision</code>, <code>deleted</code>（論理削除フラグ）</p>
+<p><code>started, active, constraints, display</code></p>
+<p>ExportDocument は各オブジェクトの本文を文書階層に収録。</p></div>
+</div>
+</section>
+<section class="section" id="runner">
+<div class="section-head"><span class="num">05</span><div><h2>外部ランナーの役割とテスト方法</h2></div></div>
+<div class="frame">
+<div class="diagram" id="runner-figure"></div>
+</div>
+<div class="grid-two">
+<article class="info"><h3>外部ランナーを置く理由</h3><ul>
+<li><code>src/</code> の TTJCore は状態・ルール・イベントを管理します。</li>
+<li>外部ランナーが AI や外部プロセスを起動します。</li>
+<li>LLM に CLI を手入力させると、往復と誤記の再試行でトークンが増えます。</li>
+<li>ランナーが <code>brief</code> 注入から独立検証、合格後の <code>done</code> まで代行します。</li>
+<li>検証に失敗したら差し戻し、条件に応じて上位モデルへ切り替えます。</li>
+<li>参考実測では CLI リトライ 0 回、上位モデル消費 87.2% 削減（<code>examples/external-runner/README.md</code>）。</li>
+</ul></article>
+<article class="info"><h3>コアと分離した差し替え口</h3><ul>
+<li><code>AgentAdapter</code> は実装を呼び出します。</li>
+<li><code>VerifierAdapter</code> は成果を独立に検証します。</li>
+<li><code>EscalationPolicy</code> は上位切り替え条件と試行上限を決めます。</li>
+<li>自社 CI・GYUMU・任意の CLI に合わせて差し替えられます。</li>
+<li>リファレンス実装は <code>examples/external-runner/runner.py</code>。</li>
+</ul></article>
+</div>
+<div class="grid-two runner-tests">
+<article class="info"><h3>TTJCore 本体テスト</h3><p><code>cargo test --locked</code> · 既定で 73 件実行。PostgreSQL 用の 2 件は別途実行。</p><ul>
+<li><code>tests/contract.rs</code> — JSON-RPC 契約・入力検証・楽観ロック</li>
+<li><code>tests/document.rs</code> — 文書の出力・取込・分割ファイル整合</li>
+<li><code>tests/lifecycle.rs</code> — 状態遷移・権限・依存循環</li>
+<li>同ファイルで Knowledge の世代更新（<code>replaced</code> / <code>prev</code>）、Handoff、Run 待機も検証。</li>
+<li><code>tests/purge.rs</code> — 終端 Task の物理削除・長期資産保持</li>
+<li><code>tests/startup.rs</code>・<code>tests/ipc.rs</code> — プロファイル起動・常駐 IPC・イベント購読</li>
+<li><code>tests/work_cli.rs</code> — 高水準 CLI の <code>work</code> サブコマンドと <code>--help</code></li>
+<li><code>tests/guardrails.rs</code> — 完了 300 件・履歴 3,000 件のスケール検証</li>
+<li>同条件で <code>ticket.brief</code> ≤ 4 KB、<code>project.board</code> ≤ 16 KB。</li>
+<li>SQL インデックス、<code>SKILL.md</code> ≤ 2.5 KB、Finding 重複抑止、Watch 集約も検証。</li>
+</ul></article>
+<article class="info"><h3>外部ランナー結合テスト</h3>
+<p><code>cargo build --locked</code> でテスト用の実バイナリを用意。</p>
+<p><code>python -m unittest discover -s examples/external-runner -v</code> · 全 7 件</p>
+<p><code>python examples/external-runner/runner.py --demo</code></p>
+<ul>
+<li><code>examples/external-runner/test_runner.py</code> は実機テストです。</li>
+<li>テストとデモは一時ホームで <code>ttjcore</code> を起動します。</li>
+<li>完走、結果と成果物の分離、Finding の重複抑止を確認。</li>
+<li>検証 FAIL → 差し戻し → 上位へ切り替え。しきい値未満の動作も確認。</li>
+<li>曖昧さによる停止と、試行上限での停止を確認。</li>
+<li>外部 CLI アダプターの実行と Watch 登録を確認。</li>
+<li>デモではモックによる差し戻しと外部 CLI による完走を再現。</li>
+</ul></article>
+</div>
+</section>
+</main>
+<footer class="site-foot"><div class="shell"><span>TTJCore スキーマ・操作ガイド</span><a href="#top">先頭へ戻る</a></div></footer>
+<script>
+const ENTITIES = [
+{
+ key:"project",name:"Project",prefix:"pj-",location:"位置づけ：いちばん上の箱（親なし）",storage:"ttj_records（種別=\"project\"、親ID=なし）",role:"作業、知識、成果物をまとめる単位。",
+ fields:[
+ ["id","string","自動","定数","Project ID。"],
+ ["name","string","必須","変数","空でないプロジェクト名。"],
+ ["knowledges","Knowledge[]","任意","参照値","この Project に保存された知識の一覧。"],
+ ["tasks","Task[]","任意","参照値","この Project に属する作業。"],
+ ["artifacts","Artifact[]","任意","参照値","文書に収録する Project 配下の Artifact 本文。"],
+ ["findings","Finding[]","任意","参照値","この Project に記録された所見・改善提案。"]],
+ ops:[
+  ["Project を新規作成","作成した Project",["project.create","actor, record.name"]],
+  ["Project 名を変更","更新した Project",["project.update","actor, id, revision, patch.name"]],
+  ["作業ボードを取得","SummaryView",["ttjcore work board","Project ID"],["project.board","Project ID (id)"]],
+  ["履歴付きで全体を取得","Project スナップショット",["project.snapshot","Project ID (id)"]],
+  ["この Project を文書に出力","ExportDocument",["document.export","project"]],
+  ["文書から取り込み","取込件数",["document.import","actor, documents"]]
+ ]
+},
+{
+ key:"task",name:"Task",prefix:"tsk-",location:"所属：Project（pj-）の中",storage:"ttj_records（種別=\"task\"、親ID=Project）",role:"達成条件を持つ作業。複数の Ticket に分けられる。",
+ fields:[
+ ["id","string","自動","定数","Task ID。"],
+ ["title","string","必須","変数","空でない作業名。"],
+ ["criteria","string[]","必須","変数","空でない、重複のない達成条件の配列。"],
+ ["knowledges","string[]","任意","変数","参照する Knowledge の ID（関係図を参照）。"],
+ ["status","WorkStatus","任意","変数","既定 todo。status.set で遷移。"],
+ ["deadline","RFC 3339 string","任意","変数","タイムゾーン付きの期限。null で解除。"],
+ ["artifacts","string[]","任意","変数","正式納品物の art-* ID。同じ Project から選ぶ。"]],
+ ops:[
+  ["Task を新規作成","作成した Task",["task.create","actor, parent, record.title, record.criteria","parent は Project ID"]],
+  ["Task から Job まで作成・着手","CLI は Brief ／ RPC は簡易スナップショット",["ttjcore work quick-start","--project, --worker, --title, --criteria"],["task.create_one_shot","actor, parent, record.title, record.criteria, worker, start: true"]],
+  ["タイトルや達成条件を変更","更新した Task",["task.update","actor, id, revision, patch","title や criteria を指定"]],
+  ["正式納品物を設定","更新した Task",["task.update","actor, id, revision, patch.artifacts"]],
+  ["全 Ticket の終了後に完了","完了した Task",["status.set","actor, id, revision, status: completed","1 件以上の Ticket があり、すべて終端であること"]],
+  ["終端の Task と子レコードを物理削除","id・deleted・physical・records",["task.purge","actor, id, revision"]]
+ ]
+},
+{
+ key:"ticket",name:"Ticket",prefix:"tkt-",location:"所属：Task（tsk-）の中",storage:"ttj_records（種別=\"ticket\"、親ID=Task）",role:"Worker に割り当てる作業指示。納品物は親 Task から確認する。",
+ fields:[
+ ["id","string","自動","定数","Ticket ID。"],
+ ["task","string","必須","定数","親 Task の ID（関係図を参照）。"],
+ ["worker","string","必須","定数","担当 Worker の ID（関係図を参照）。"],
+ ["title","string","必須","定数","空でない作業指示名。"],
+ ["status","WorkStatus","任意","変数","既定 todo。status.set で遷移。"],
+ ["paths","string[]","任意","定数","作業パス。Brief の Finding 絞り込みに使用。"],
+ ["permissions","string[]","任意","定数","作業上の許可事項。"],
+ ["noask","boolean","任意","定数","通常の確認を省略する運用の指定。"],
+ ["exclusions","string[]","任意","定数","作業範囲から除外する事項。"],
+ ["depends","string[]","任意","変数","完了を待つ Ticket ID。変更は開始前に理由を指定。"],
+ ["refs","Ref[]","任意","変数","関連 Ticket への注記付き参照。"],
+ ["refs[].ticket","string","必須","変数","参照先 Ticket の ID（関係図を参照）。"],
+ ["refs[].kind","string","任意","変数","参照の分類。"],
+ ["refs[].note","string","任意","変数","関連についての注記。"],
+ ["knowledges","string[]","任意","変数","参照する Knowledge の ID（関係図を参照）。"],
+ ["result","string","任意","変数","結果の記述。status.set で受け付ける。"],
+ ["reason","string","条件付","変数","canceled に必要な取消理由。"],
+ ["appended","boolean","任意","変数","Job 追加を実行済みか示す。"],
+ ["block","string","条件付","変数","blocked 時の分類（ambiguity / defect / dependency / external）。"],
+ ["handoff","Handoff","任意","変数","この Ticket が受け取る引き継ぎ。"],
+ ["jobs","Job[]","必須","参照値","新規 Ticket に 1 件以上。追加済みの順序は維持。"]],
+ ops:[
+  ["担当を指定し Job 付きで作成","作成した Ticket",["ticket.create","actor, record.task, record.worker, record.title, record.jobs[].{title, criteria}","Job は 1 件以上"]],
+  ["未完了の Ticket を一覧","Ticket 要約一覧",["ttjcore work list","--active"],["ticket.list","active: true, summary: true"]],
+  ["作業指示と関連情報を取得","AgentBrief",["ttjcore work brief","Ticket または Job の ID"],["ticket.brief","Ticket または Job の ID (id)","任意の paths で Finding を絞る"]],
+  ["引き継ぎを保存","更新した Ticket",["ticket.update","actor, id, revision, patch.handoff.content"]],
+  ["分類と理由を添えてブロック","状態変更後の Ticket",["ttjcore work block","Ticket または Job の ID, --actor, --category, --reason","--category / --block / --kind は ambiguity / defect / dependency / external"],["status.set","actor, id, revision, status: blocked, block, reason","block に ambiguity / defect / dependency / external を指定"]]
+ ]
+},
+{
+ key:"job",name:"Job",prefix:"job-",location:"所属：Ticket（tkt-）の中",storage:"ttj_records（種別=\"job\"、親ID=Ticket）",role:"順序付きの実行単位。達成条件と結果を持つ。",
+ fields:[
+ ["id","string","自動","定数","Job ID。"],
+ ["title","string","必須","定数","空でない作業名。"],
+ ["criteria","string[]","必須","定数","空でない、重複のない達成条件の配列。"],
+ ["paths","string[]","任意","定数","Job の作業パス。Brief の Finding 絞り込みに使用。"],
+ ["instructions","string","任意","定数","実行手順、補足指示。"],
+ ["status","WorkStatus","任意","変数","既定 todo。status.set や Run 開始などで遷移。"],
+ ["block","string","条件付","変数","blocked 時の分類（ambiguity / defect / dependency / external）。"],
+ ["result","string","任意","変数","実行の判定と要約。status.set で保存。"],
+ ["resume","string","任意","変数","作業の再開位置。"],
+ ["evidence","string[]","任意","変数","確認証拠の art-* ID。同じ Project から選ぶ。"],
+ ["runs","Run[]","任意","参照値","実行履歴。Run は run.start で作成。"]],
+ ops:[
+  ["Ticket に Job を一括追加","追加した Job 一覧",["job.create","actor, parent, revision, jobs[].{title, criteria}","親 Ticket の版を指定。Ticket ごとに 1 回"]],
+  ["Job の詳細を取得","Job 詳細",["job.get","Job ID (id)"]],
+  ["Job に着手","CLI は Brief ／ RPC は Job",["ttjcore work start","Ticket または Job の ID, --actor"],["status.set","actor, id, revision, status: doing"]],
+  ["結果を保存して完了","完了した Job",["ttjcore work done","Job ID, --actor, --result","--artifact URI を繰り返して同時登録可"],["status.set","actor, id, revision, status: completed, result","evidence に登録済み ID や新規登録内容を指定可"]],
+  ["非終端の Job で Run を開始","Run・Job",["run.start","actor, job, revision"]],
+  ["Run の証跡を採用して状態変更","Job・Run・Ticket",["job.accept_evidence","actor, id, revision, run.{id, revision}, evidence, status"]]
+ ]
+},
+{
+ key:"run",name:"Run",prefix:"run-",location:"所属：Job（job-）の中",storage:"ttj_records（種別=\"run\"、親ID=Job）",role:"Job の実行 1 回分。開始・終了・待機を記録する。",
+ fields:[
+ ["id","string","自動","定数","Run ID。run.start の id は省略可。"],
+ ["started","RFC 3339 string","自動","定数","実行を開始した時刻。インポート時は必須。"],
+ ["ended","RFC 3339 string","任意","変数","終了時刻。設定する場合は result が必要。"],
+ ["result","string","任意","変数","実行の結果。run.finish では必須。"],
+ ["wait","Wait","任意","変数","単一の待機状態。run.wait で部分更新。"],
+ ["wait.target","string","任意","変数","待つ対象。Ticket の ID も指定可（関係図を参照）。"],
+ ["wait.condition","string","任意","変数","待機条件。"],
+ ["wait.since","RFC 3339 string","任意","変数","待機開始時刻。"],
+ ["wait.timeout","RFC 3339 string","任意","変数","タイムアウト時刻。"],
+ ["wait.resolved","RFC 3339 string","任意","変数","待機解決時刻。"],
+ ["wait.watch","WaitWatch","任意","変数","外部監視の指定。種別と対象は Watch を参照。"]],
+ ops:[
+  ["非終端の Job で実行を開始","Run・Job",["run.start","actor, job, revision","版は Job のもの。開いた Run は Ticket あたり最大 1 件"]],
+  ["閉じた Run を再試行","Run・Job",["run.start","actor, job, revision, retry","retry は同じ Job の閉じた Run"]],
+  ["待機情報を登録・更新","待機情報付き Run",["ttjcore work wait","Run ID, --actor, --target, --condition, --watch JSON"],["run.wait","actor, id, revision, wait","target・condition・watch などを指定"]],
+  ["実行を終了して結果を保存","終了した Run",["run.finish","actor, id, revision, result"]],
+  ["Run の詳細を取得","Run 詳細",["run.get","Run ID (id)"]]
+ ]
+},
+{
+ key:"worker",name:"Worker",prefix:"wkr-",location:"位置づけ：いちばん上の箱（親なし）",storage:"ttj_records（種別=\"worker\"、親ID=なし）",role:"Ticket の割当先と実行者 ID。",
+ fields:[
+ ["id","string","自動","定数","生成形式は wkr- と英数字 9 文字。"],
+ ["name","string","必須","変数","空でない Worker 名。"]],
+ ops:[
+  ["担当者を登録","作成した Worker",["worker.create","actor, record.name"]],
+  ["担当者の名前を変更","更新した Worker",["worker.update","actor, id, revision, patch.name"]],
+  ["割当に使う担当者 ID を探す","Worker 一覧",["worker.list","なし"]]
+ ]
+},
+{
+ key:"knowledge",name:"Knowledge",prefix:"knw-",location:"所属：Project（pj-）の中",storage:"ttj_records（種別=\"knowledge\"、親ID=Project）",role:"作業で再利用する知識。後継を作って世代をつなぐ。",
+ fields:[
+ ["id","string","自動","定数","knw- で始まる Knowledge ID。"],
+ ["content","string","必須","変数","空でない知識本文。active の間は更新可。"],
+ ["status","KnowledgeStatus","任意","変数","active / replaced。作成時は active。引退には理由が必要。"],
+ ["prev","string","任意","定数","同じ Project に属する直前の active な知識。"]],
+ ops:[
+  ["Project に知識を登録","作成した Knowledge",["knowledge.create","actor, parent, record.content","parent は Project ID"]],
+  ["知識を新しい世代に置き換え","後継の Knowledge",["knowledge.create","actor, parent, record.content, record.prev","前の知識を replaced、後継を active にして一括保存"]],
+  ["作業が参照する有効な知識を取得","有効な Knowledge 一覧",["knowledge.list","task または ticket"]]
+ ]
+},
+{
+ key:"artifact",name:"Artifact",prefix:"art-",location:"所属：Project（pj-）の中",storage:'ttj_records（kind="artifact"、parent=Project ID）',role:"Project に独立して保存する成果物。Task の納品や Job の確認に使う。",
+ fields:[
+ ["id","string","自動","定数","art- で始まる Artifact ID。"],
+ ["title","string","必須","変数","成果物の名前。"],
+ ["kind","ArtifactKind","必須","変数","file / url / pr / commit / report / image。"],
+ ["uri","string","必須","変数","ファイルの場所や URL。"],
+ ["summary","string","必須","変数","成果物の短い要約。"],
+ ["task","string","任意","定数","関連する Task の ID。"],
+ ["job","string","任意","定数","作成元 Job の ID。"],
+ ["prev","string","任意","定数","改訂前の Artifact の ID。"],
+ ["status","ArtifactStatus","任意","変数","active / replaced。作成時は active。"]],
+ ops:[
+  ["Project に成果物を登録","作成した Artifact",["ttjcore work artifact create","--project, --actor, --title, --kind, --uri, --summary"],["artifact.create","actor, parent, record.{title, kind, uri, summary}","parent は Project ID。改訂時は record.prev を指定"]],
+  ["ID から成果物を取得","Artifact 本文",["ttjcore work artifact get","Artifact ID"],["artifact.get","Artifact ID (id)"]],
+  ["Project の成果物を一覧","Artifact 一覧",["ttjcore work artifact list","--project"],["artifact.list","Project ID (parent)"]],
+  ["成果物の情報や状態を変更","更新した Artifact",["ttjcore work artifact update","Artifact ID, --actor"],["artifact.update","actor, id, revision, patch"]],
+  ["成果物を証拠として登録し Job を完了","完了した Job",["ttjcore work done","Job ID, --actor, --result, --artifact URI"],["status.set","actor, id, revision, status: completed, result, evidence","新規登録は title、kind、uri、summary を指定"]]
+ ]
+},
+{
+ key:"finding",name:"Finding",prefix:"fnd-",location:"所属：Project（pj-）の中",storage:"ttj_records（種別=\"finding\"、親ID=Project）",role:"実行中に見つけた問題や提案を再利用できる記録にする。",
+ fields:[
+ ["id","string","自動","定数","fnd- に UUID v4 を連結。"],
+ ["project","string","必須","定数","所属 Project の ID（関係図を参照）。"],
+ ["kind","issue | proposal","必須","定数","問題または提案。"],
+ ["summary","string","必須","定数","空でない要約。"],
+ ["detail","string","任意","定数","詳細。"],
+ ["paths","string[]","任意","定数","正規化・重複除去した対象パス。既定空配列。"],
+ ["fingerprint","string","自動","定数","重複判定に使う照合キー。"],
+ ["status","FindingStatus","自動","変数","open / triaged / accepted / deferred / dismissed / resolved。初期 open、finding.triage で変更。"],
+ ["tickets","string[]","任意","変数","関連 Ticket の ID。報告元も含む。"],
+ ["count","integer","自動","変数","報告回数。初回は 1。"],
+ ["reason","string","任意","変数","triage の判断理由。"]],
+ ops:[
+  ["重複チェック付きで報告","duplicate・finding",["ttjcore finding report","--project, --actor, --kind, --summary"],["ttjcore work finding report","--project, --actor, --kind, --summary"],["finding.report","actor, project, kind, summary","任意の tickets と paths を指定可"]],
+  ["Project 内の報告を一覧","Finding 一覧",["ttjcore finding list","--project"],["ttjcore work finding list","--project"],["finding.list","project"]],
+  ["Finding ID", "Finding", ["ttjcore work finding get","Finding ID"], ["finding.get","id"]],
+  ["報告の採否や解決状態を記録","更新した Finding",["ttjcore work finding triage","Finding ID, --actor, --status"],["finding.triage","actor, id, revision, status","任意の reason と tickets を指定可"]]
+ ]
+},
+{
+ key:"watch",name:"Watch",prefix:"watch-",location:"所属：Project（pj-）の中。実行中の監視情報は Run（run-）の中。",storage:"ttj_records（種別=\"watch\"、親ID=Project）／ Run の body.wait.watch",role:"外側の Watcher が参照する監視宣言。",
+ fields:[
+ ["id","string","自動","定数","宣言行は watch- と UUID v4 が既定。ID 指定も可能。"],
+ ["project","string","必須","定数","所属 Project の ID（関係図を参照）。"],
+ ["kind","WatchKind","必須","変数","github_pr / github_issue / github_ci / file / shell。"],
+ ["target","string","必須","変数","監視対象。WaitWatch でも必須。"],
+ ["status","WatchStatus","任意","変数","active / triggered / paused / closed。既定 active。"],
+ ["url","string","任意","変数","対象 URL。WaitWatch にも設定可。"],
+ ["title","string","任意","変数","監視宣言の表示名。"],
+ ["ticket","string","任意","変数","対象 Ticket の ID（関係図を参照）。"],
+ ["job","string","任意","変数","対象 Job の ID（関係図を参照）。"],
+ ["condition","string","任意","変数","宣言行の監視条件。"],
+ ["meta","object | null","任意","変数","宣言行の追加情報。"],
+ ["wait.watch.match","JSON value","任意","変数","Run に埋め込む照合ルール。"],
+ ["wait.watch.key","string","任意","変数","Run に埋め込む重複抑止キー。"],
+ ["source","declared | run_wait","出力","参照値","watch.list 等で返す監視宣言の出所。"],
+ ["run","string","出力","参照値","待機中の Run の ID（関係図を参照）。"]],
+ ops:[
+  ["監視を登録・更新","保存した Watch",["ttjcore work watch upsert","--project, --actor, --kind, --target"],["watch.upsert","actor, project, kind, target","更新時は id。job 指定時は ticket を補完"]],
+  ["有効な監視を一覧","Watch 一覧",["ttjcore watch list","--active"],["ttjcore work watch list","--active"],["watch.list","active: true"]],
+  ["登録した監視を終了","終了した Watch",["ttjcore work watch clear","Watch ID, --actor"],["watch.clear","actor, id"]],
+  ["Run の待機に監視を追加","監視情報付き Run",["run.wait","actor, id, revision, wait.watch.{kind, target}","重複防止の key は任意"]]
+ ]
+},
+{
+ key:"handoff",name:"Handoff",prefix:"IDなし",location:"所属：受取側の Ticket（tkt-）の中",storage:"Ticket の body.handoff",role:"受取側の Ticket に引き継ぎを残す。",
+ fields:[
+ ["content","string","必須","変数","停止位置・障害・注意点をまとめた本文。"],
+ ["updated","RFC 3339 string","自動","変数","更新時刻。"]],
+ ops:[
+  ["受取側の Ticket に保存・更新","更新した Ticket の record.handoff",["ttjcore work handoff set","Ticket ID, --actor, --content"],["handoff.set","actor, id, revision, content"],["ticket.update","actor, id, revision, patch.handoff.content","id は受取側の Ticket。updated は自動更新"]],
+  ["Clear Handoff", "Ticket", ["ttjcore work handoff clear","Ticket ID, --actor"], ["handoff.clear","actor, id, revision"]],
+  ["受取側の引き継ぎを読む","ticket.record.handoff と context",["ttjcore work brief","Ticket または Job の ID"],["ticket.brief","受取側の Ticket または Job の ID (id)"]]
+ ]
+},
+{
+ key:"display",name:"Display / Icons",prefix:"icon-",location:"所属：表示情報は各オブジェクトの中。登録アイコンは Project 内または全体で使用。",storage:"対象の flags.display ／ ttj_records（種別=\"icon\"、親ID=Project またはなし）",role:"表示用の短文とアイコン。カスタムアイコンは登録できる。",
+ fields:[
+ ["display.summary","string","任意","変数","表示用の短い文字列。"],
+ ["display.icon","string","任意","変数","アイコンキー。Job は未指定時に title から推定。"],
+ ["id","string","自動","定数","icon- + [project, key] の SHA-256。一覧と upsert 返却では省略。"],
+ ["key","string","必須","定数","英数字・ハイフン・下線。標準キーは予約済み。"],
+ ["project","string | null","任意","定数","対象 Project の ID（関係図を参照）。null は全体。"],
+ ["label","string","必須","変数","カスタムアイコンの表示名。"],
+ ["asset","string","任意","変数","HTTPS URL、または PNG / JPEG / GIF / WebP の Base64 データ URL。"]],
+ ops:[
+  ["Project の表示用短文・アイコンを設定","表示情報付き Project",["project.update","actor, id, revision, patch: {}, display","summary や icon を指定"]],
+  ["標準・登録アイコンを一覧","standard・custom",["ttjcore icons list","なし"],["icons.list","なし","同名キーは Project の登録を優先"]],
+  ["カスタムアイコンを登録・更新","登録アイコン",["icons.upsert","actor, key, label","project を指定して Project 内に登録可"]],
+  ["登録アイコンを削除","key・project・deleted",["icons.delete","actor, key","Project 内の登録は project を指定"]]
+ ]
+}
+];
+const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
+  "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+})[char]);
+const svgText = (x,y,value,css="",size=14,anchor="start",fill="var(--ink)") =>
+  '<text x="'+x+'" y="'+y+'" class="'+css+'" text-anchor="'+anchor+'" font-size="'+size+'" fill="'+fill+'">'+escapeHtml(value)+'</text>';
+const rect = (x,y,w,h,fill="#fffefa",stroke="#cbd4c6") =>
+  '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+fill+'" stroke="'+stroke+'"/>';
+const palette = {parent:"#087055",ref:"#315c70"};
+function diagram(id,w,h,title,describe,draw) {
+  function arrow(points,type="parent") {
+    return '<polyline class="svg-edge '+type+'" points="'+points.map(pair=>pair.join(",")).join(" ")+'" fill="none" marker-end="url(#'+id+'-'+type+')"/>';
+  }
+  const markers = Object.entries(palette).map(([type,color]) =>
+    '<marker id="'+id+'-'+type+'" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" refX="8.8" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1 L8 5 L1 9" fill="none" stroke="'+color+'" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker>'
+  ).join("");
+  return '<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-labelledby="'+id+'-title '+id+'-desc" fill="var(--ink)"><title id="'+id+'-title">'+escapeHtml(title)+'</title><desc id="'+id+'-desc">'+escapeHtml(describe)+'</desc><defs>'+markers+'</defs>'+draw(arrow)+'</svg>';
+}
+function panel(x,y,w,h,title,lines,style="light") {
+  const tones = {light:["#fffefa","#b7c9ba"],green:["#e4f1e7","#8aaa98"],dark:["#15342c","#15342c"],gold:["#fcf1d7","#c0a671"]};
+  const [fill,stroke] = tones[style];
+  return rect(x,y,w,h,fill,stroke)
+    + svgText(x+12,y+24,title,"svg-title",15,"start",style==="dark"?"#d8f575":"var(--ink)")
+    + lines.map((line,index)=>svgText(x+12,y+44+index*16,line,style==="dark"?"":"svg-small",12,"start",style==="dark"?"#f3fbf4":"var(--muted)")).join("");
+}
+const mount = (id,html) => { document.getElementById(id).innerHTML=html; };
+const architectureDiagram = () => diagram("diagram-architecture",1100,338,"TTJCore 全体構成","上段に外側の利用者。中段は入口、Engine、データベース、返却ビュー。下段は主要インデックス。",arrow=>{
+  return svgText(10,18,"外側の利用者", "svg-cap")+
+    panel(10,24,321,54,"TTJWeb",["プロジェクトの表示と操作"],"green")+
+    panel(391,24,319,54,"外部ランナー",["作業の実行と結果の記録"],"green")+
+    panel(770,24,320,54,"Watcher",["宣言を読み取り、外部条件を監視"],"green")+
+    arrow([[96,79],[96,140]])+
+    arrow([[545,79],[545,96],[156,96],[156,140]])+
+    arrow([[928,79],[928,102],[192,102],[192,140]])+
+    svgText(10,120,"入口","svg-cap")+
+    svgText(253,120,"業務ルール","svg-cap")+
+    svgText(512,120,"保存・検索","svg-cap")+
+    svgText(849,120,"出口","svg-cap")+
+    panel(10,140,200,126,"高水準 CLI / JSON-RPC",["ttjcore work …","ticket.brief / status.set","watch.list / run.wait"],"light")+
+    panel(253,140,208,126,"Engine",["型・参照を検証","Worker / Run の認可","状態遷移・依存の循環検査"],"dark")+
+    panel(512,140,286,126,"Store • SQLite / PostgreSQL",["ttj_records — レコード","ttj_history — 履歴","ttj_operations — 再試行","ttj_meta — プロトコル"],"light")+
+    panel(849,140,241,126,"3 つの返却ビュー",["ExportDocument — 交換","project.board — 一覧","ticket.brief — 実行文脈"],"green")+
+    arrow([[210,203],[253,203]])+arrow([[461,203],[512,203]])+arrow([[798,203],[849,203]])+
+    rect(10,281,1080,46,"#edf3eb","#b7c9ba")+
+    svgText(22,299,"主要インデックス","svg-title",13)+
+    svgText(22,317,"records  種別・親・削除  /  状態・稼働 Task  /  Finding 指紋  /  Run 順序・未解決 Watch     •     history  Project・対象・物理削除","svg-small",12);
+});
+const wrapperFields = [
+  ["id","string • PK"],["kind","string"],["parent","string | null"],["body","JSON"],
+  ["revision","i64"],["started","bool"],["deleted","bool"],["active","bool"],["flags","JSON"]
+];
+const wrapperDiagram = columns => diagram("diagram-wrapper",columns*108,Math.ceil(9/columns)*50+3,"ttj_records の列","id、kind、parent、body、revision、started、deleted、active、flags",()=>{
+  return wrapperFields.map(([name,type],i)=>{
+    const x=(i%columns)*108+1, y=Math.floor(i/columns)*50+1;
+    return rect(x,y,102,44,i===3||i===8?"#e4f1e7":"#fffefa")+
+      svgText(x+7,y+17,name,"svg-mono svg-title",13)+svgText(x+7,y+34,type,"svg-mono svg-small",11);
+  }).join("");
+});
+const tables = [
+  ["ttj_records","id: string PK, kind: string, parent: string|null, body: JSON, revision: i64, started: bool, deleted: bool, active: bool, flags: JSON"],
+  ["ttj_history","id: i64 PK, operation: string, project: string, target: string, event: string, actor: JSON, timestamp: string, reason: string, revision: i64, before: JSON|null, after: JSON|null"],
+  ["ttj_operations","id: string PK, request: JSON, response: JSON"],
+  ["ttj_meta","id: i32 PK, protocol: string"]
+];
+const indexes = [
+  ["ttj_records_kind_parent_deleted_id","kind, parent, deleted, id"],["ttj_records_kind_deleted_id","kind, deleted, id"],
+  ["ttj_records_kind_parent_status","kind, parent, deleted, body.status, id"],["ttj_records_finding_fingerprint","kind, parent, deleted, body.fingerprint"],
+  ["ttj_records_run_order","kind, parent, deleted, COALESCE(flags.order の整数値, 0), id"],
+  ["ttj_records_active_tasks","kind, parent, deleted, body.status の非終端判定, id"],
+  ["ttj_records_pending_watch","kind, deleted, id。Run の wait.watch.kind があり、wait.resolved が null の行"],
+  ["ttj_history_project_id","project, id"],["ttj_history_target_id","target, id"],
+  ["ttj_history_physical_tasks","project, id。物理削除された Task の record.deleted 履歴"]
+];
+const pairList = entries => '<dl class="db-list">'+entries.map(([field,meaning])=>
+  '<dt><code>'+escapeHtml(field)+'</code></dt><dd>'+meaning.split("。").flatMap(part=>part.split(/, (?!0\))/)).filter(Boolean).map(value=>
+    '<span>'+escapeHtml(value)+'</span>'
+  ).join("")+'</dd>'
+).join("")+'</dl>';
+mount("database-details","<h4>テーブル定義</h4>"+pairList(tables)+"<h4>インデックス</h4>"+pairList(indexes));
+const relationNames = Object.fromEntries(ENTITIES.map(({key,name,prefix}) => [key,[name,prefix]]));
+Object.assign(relationNames, {
+  watchRun:["待機の監視","wait.watch"],
+  watchOutput:["Watch の一覧項目","run_wait"],
+  record:["表示対応の箱",""],
+  displayInfo:["Display","IDなし"]
+});
+const relationGroups = [
+  ["親子の関係","parent",[
+    ["project","作業を持つ","task"],["project","成果物を登録","artifact"],
+    ["task","作業指示を持つ","ticket"],["ticket","実行手順を持つ","job"],
+    ["job","実行を記録","run"],["project","知識を登録","knowledge"],
+    ["project","報告を記録","finding"],["project","監視を登録","watch"],
+    ["project","アイコンを登録","display"]
+  ]],
+  ["箱の情報として中に入るもの","parent",[
+    ["ticket","受取側に handoff","handoff"],["run","wait.watch","watchRun"],
+    ["record","表示情報を持つ","displayInfo"]
+  ]],
+  ["ID やキーで別の箱を指す関係","ref",[
+    ["task","artifacts","artifact"],["job","evidence","artifact"],
+    ["artifact","task","task"],["artifact","job","job"],
+    ["artifact","prev","artifact"],
+    ["ticket","task","task"],["ticket","worker","worker"],
+    ["ticket","depends / refs[].ticket","ticket"],
+    ["task","knowledges","knowledge"],["ticket","knowledges","knowledge"],
+    ["knowledge","prev","knowledge"],["finding","tickets","ticket"],
+    ["watch","ticket","ticket"],["watch","job","job"],
+    ["run","wait.target","ticket"],["watchOutput","run","run"],
+    ["displayInfo","icon","display"]
+  ]]
+];
+function relationshipDiagram(wide) {
+  const width = wide ? 1100 : 340;
+  const columns = wide ? 2 : 1;
+  const boxWidth = wide ? 145 : 94;
+  const inset = wide ? 10 : 4;
+  const columnWidth = width / columns;
+  const rowHeight = 45;
+  const height = 94 + relationGroups.reduce((total,[,,entries]) =>
+    total + 34 + Math.ceil(entries.length / columns) * rowHeight, 0);
+  return diagram("diagram-relations",width,height,"12 オブジェクトの関係図",
+    "実線は親から中に入るものへ。点線は参照元から参照先へ。",arrow=>{
+    const node = (key,x,y,target=false) => {
+      const [name,prefix] = relationNames[key];
+      return rect(x,y,boxWidth,36,target?"#e4f1e7":"#fffefa","#b7c9ba")+
+        svgText(x+boxWidth/2,y+(prefix?14:23),name,"svg-title",wide?13:10.5,"middle")+
+        (prefix?svgText(x+boxWidth/2,y+31,prefix,"relation-prefix",wide?11:9,"middle"):"");
+    };
+    const heading = (label,y) => rect(inset,y,width-2*inset,25,"#edf3eb")+
+      svgText(inset+8,y+17,label,"svg-title",wide?13:11);
+    let y = 8;
+    let out = heading("親がない箱と全体で使うアイコン",y);
+    y += 31;
+    ["project","worker","display"].forEach((key,index) => {
+      out += node(key,inset+index*(boxWidth+(wide?16:12)),y);
+    });
+    y += 47;
+    for (const [label,type,entries] of relationGroups) {
+      out += heading(label,y);
+      y += 31;
+      for (const [index,[from,caption,to]] of entries.entries()) {
+        const x = inset+(index % columns)*columnWidth;
+        const rowY = y+Math.floor(index / columns)*rowHeight;
+        const end = x+columnWidth-2*inset-boxWidth;
+        out += node(from,x,rowY)+node(to,end,rowY,true)+
+          arrow([[x+boxWidth,rowY+25],[end,rowY+25]],type)+
+          svgText((x+boxWidth+end)/2,rowY+16,caption,"relation-label",wide?12:10,"middle");
+      }
+      y += Math.ceil(entries.length/columns)*rowHeight+3;
+    }
+    return out;
+  });
+}
+const requirementClass = value => value.includes("必須")?"required":value==="任意"?"":"automatic";
+const mutabilityClass = {
+  "定数":"immutable",
+  "変数":"editable",
+  "参照値":"children"
+};
+const badge = (value,css="")=>'<span class="badge '+css+'">'+escapeHtml(value)+'</span>';
+function operationList(entries) {
+  return '<ul class="operations">'+entries.map(([purpose,result,...calls])=>{
+    const methods=calls.map(([command,input,extra])=>
+      '<dl class="op-call"><dt>'+(command.startsWith("ttjcore ")?"CLI":"RPC")+'</dt>'+
+      '<dd><code class="op-command">'+escapeHtml(command)+'</code></dd>'+
+      '<dt>必須入力</dt><dd class="op-input"><code>'+escapeHtml(input)+'</code></dd>'+
+      (extra?'<dd class="op-extra">'+escapeHtml(extra)+'</dd>':'')+'</dl>'
+    ).join("");
+    return '<li><div class="op-head"><strong>'+escapeHtml(purpose)+'</strong>'+
+      '<span class="op-output">戻り値 · '+escapeHtml(result)+'</span></div>'+methods+'</li>';
+  }).join("")+'</ul>';
+}
+function schemaCard(object) {
+  const fields = object.fields.map(([field,type,required,edit,desc]) =>
+    '<tr role="row"><th scope="row" role="rowheader"><code>'+escapeHtml(field)+'</code></th>'+
+    '<td class="dtype" role="cell"><code>'+escapeHtml(type).replace(" | "," | <wbr>")+'</code></td>'+
+    '<td class="field-meaning" role="cell">'+escapeHtml(desc)+'</td>'+
+    '<td class="field-required" role="cell">'+badge(required,requirementClass(required))+'</td>'+
+    '<td class="field-edit" role="cell">'+badge(edit,mutabilityClass[edit])+'</td></tr>'
+  ).join("");
+  return '<article class="card" id="object-'+object.key+'" aria-labelledby="heading-'+object.key+'"><header class="card-head"><div>'+
+    '<h3 id="heading-'+object.key+'">'+escapeHtml(object.name)+'</h3><p>'+escapeHtml(object.role)+'</p>'+
+    '<p class="card-location">'+escapeHtml(object.location)+'</p></div>'+badge(object.prefix,"prefix")+'</header>'+
+    '<div class="card-grid"><div><h4>この箱に入っている項目</h4><table class="schema-table" role="table"><thead role="rowgroup"><tr role="row">'+
+    '<th scope="col" role="columnheader">項目名</th><th scope="col" role="columnheader">型</th><th scope="col" role="columnheader">意味</th><th scope="col" role="columnheader">必須</th><th scope="col" role="columnheader">種別</th></tr></thead><tbody role="rowgroup">'+fields+'</tbody></table></div>'+
+    '<div class="card-side"><h4>操作一覧</h4>'+operationList(object.ops)+'</div></div>'+
+    '<footer class="card-storage">DB 保存先 '+escapeHtml(object.storage)+'</footer></article>';
+}
+mount("cards",ENTITIES.map(schemaCard).join(""));
+mount("object-controls",[{key:"all",name:"すべて"},...ENTITIES].map(object=>'<button type="button" data-filter="'+object.key+'" aria-pressed="'+(object.key==="all")+'">'+escapeHtml(object.name)+'</button>').join(""));
+mount("jump-links","<strong>ジャンプ</strong>"+ENTITIES.map(object=>'<a href="#object-'+object.key+'" data-jump="'+object.key+'">'+escapeHtml(object.name)+'</a>').join(""));
+function filter(key) {
+  for(const button of document.querySelectorAll("[data-filter]")) button.setAttribute("aria-pressed",String(key===button.dataset.filter));
+  for(const object of ENTITIES) document.getElementById("object-"+object.key).hidden=key!=="all"&&object.key!==key;
+  document.getElementById("filter-state").textContent=key==="all"?ENTITIES.length+" 件を表示":ENTITIES.find(object=>object.key===key).name+" を表示";
+}
+for(const button of document.querySelectorAll("[data-filter]")) button.addEventListener("click",()=>filter(button.dataset.filter));
+for(const link of document.querySelectorAll("[data-jump]")) link.addEventListener("click",()=>{
+  if(document.getElementById("object-"+link.dataset.jump).hidden) filter(link.dataset.jump);
+});
+function showHash() {
+  const key=location.hash.replace(/^#object-/,"");
+  const card=document.getElementById("object-"+key);
+  if(card?.hidden) {filter(key);card.scrollIntoView();}
+}
+filter("all");
+window.addEventListener("hashchange",showHash);
+showHash();
+const viewsDiagram = () => diagram("diagram-views",1100,244,"同じ作業の返却粒度","作業と成果物を文書・ボード・実行用に投影して比較。",arrow=>{
+  let out=panel(10,81,225,85,"同じ作業データ",["Task・Ticket・Job","Project の Artifact"],"dark");
+  const rows=[
+    ["ExportDocument","Project に Artifact 本文と作業階層を収録。","文書本文"],
+    ["project.board","Task の納品物 ID と作業の進捗を要約。","一覧用の要約"],
+    ["ticket.brief","選択 Job の結果・証拠 ID と最新 Run を取得。","選択作業の文脈"]
+  ];
+  for(const [index,[title,detail,caption]] of rows.entries()) {
+    const y=8+79*index, midpoint=y+34;
+    out+=arrow(index===1?[[235,midpoint],[325,midpoint]]:[[235,121],[274,121],[274,midpoint],[325,midpoint]]);
+    out+=panel(325,y,526,66,title,[detail],index===0?"light":"green");
+    out+=svgText(864,midpoint+4,caption,"svg-title",15);
+  }
+  return out;
+});
+const runnerDiagram = () => diagram("diagram-runner",1100,220,"外部ランナーの検証フロー",
+  "起票と brief 注入、実装、独立検証、PASS で完了。FAIL は差し戻し、上位切替または停止。",arrow=>
+  panel(10,15,245,68,"起票と brief 注入",["quick-start → work brief"],"dark")+
+  panel(289,15,245,68,"実装と Finding 報告",["AgentAdapter → finding report"],"light")+
+  panel(568,15,245,68,"独立検証",["VerifierAdapter"],"green")+
+  panel(847,15,243,68,"PASS：完了を記録",["work done"],"light")+
+  panel(505,122,308,78,"FAIL：差し戻し・上位切替",["EscalationPolicy","フィードバック付きで再実装"],"gold")+
+  panel(847,122,243,78,"試行上限：停止",["work block（defect）"],"light")+
+  panel(10,122,245,78,"曖昧さ：停止",["work block（ambiguity）"],"light")+
+  arrow([[255,49],[289,49]])+arrow([[534,49],[568,49]])+arrow([[813,49],[847,49]])+
+  arrow([[690,83],[690,122]])+arrow([[813,161],[847,161]])+
+  arrow([[505,161],[442,161],[442,83]])+
+  arrow([[355,83],[355,161],[255,161]])
+);
+const diagramLayout = matchMedia("(min-width: 821px)");
+function stackedPanels(id,title,rows) {
+  return diagram(id,300,5+rows.length*96+(rows.length-1)*28,title,rows.map(([label])=>label).join("、"),arrow=>
+    rows.map(([label,lines,style],index)=>{
+      const y=4+index*124;
+      return panel(6,y,288,95,label,lines,style)+
+        (index<rows.length-1?arrow([[150,y+95],[150,y+124]]):"");
+    }).join(""));
+}
+function renderDiagrams() {
+  const wide=diagramLayout.matches;
+  mount("architecture-figure",wide?architectureDiagram():stackedPanels("diagram-architecture","TTJCore 全体構成",[
+    ["外側の利用者",["TTJWeb・外部ランナー・Watcher"],"green"],
+    ["高水準 CLI / JSON-RPC",["ttjcore work / ticket.brief / watch.list"],"light"],
+    ["Engine",["項目・参照・権限を確認","状態変更と依存関係を確認"],"dark"],
+    ["Store • SQLite / PostgreSQL",["ttj_records・ttj_history","ttj_operations・ttj_meta"],"light"],
+    ["3 つの返却ビュー",["ExportDocument・project.board","ticket.brief"],"green"]
+  ]));
+  mount("runner-figure",wide?runnerDiagram():stackedPanels("diagram-runner","外部ランナーの検証フロー",[
+    ["起票と brief 注入",["quick-start → work brief"],"dark"],
+    ["実装と Finding 報告",["曖昧さがあれば停止"],"light"],
+    ["独立検証",["PASS は完了を記録","FAIL は再試行・上位切替・停止"],"green"]
+  ]));
+  mount("wrapper-figure",wrapperDiagram(wide?5:3));
+  mount("relations-figure",relationshipDiagram(wide));
+  mount("views-figure",wide?viewsDiagram():diagram(
+    "diagram-views",300,350,"同じ作業の返却粒度","同じ作業から文書、一覧、実行情報を取り出す。",arrow=>
+      panel(6,4,288,56,"同じ作業データ",["作業階層と Artifact"],"dark")+
+      [
+        ["ExportDocument","交換用の文書"],
+        ["project.board","一覧用の要約"],
+        ["ticket.brief","選んだ作業の実行情報"]
+      ].map(([label,line],index)=>{
+        const y=89+index*84;
+        return arrow([[22,60],[22,y+27],[57,y+27]])+
+          panel(57,y,237,56,label,[line],"green");
+      }).join("")
+  ));
+}
+renderDiagrams();
+diagramLayout.addEventListener("change",renderDiagrams);
+</script>
+</body>
+</html>

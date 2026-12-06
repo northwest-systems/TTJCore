@@ -1,4 +1,4 @@
-use crate::{PROTOCOL, ipc};
+use crate::{PROTOCOL_VERSION, ipc};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
@@ -71,7 +71,7 @@ pub fn osc_report(snapshot: &Value) -> String {
 async fn call(home: &Path, method: &str, params: Value) -> io::Result<Value> {
     let response = ipc::call(
         home,
-        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":"watch","method":method,"params":params}),
+        json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":"watch","method":method,"params":params}),
     )
     .await?;
     if let Some(error) = response.get("error") {
@@ -112,7 +112,7 @@ async fn watch_loop(home: &Path, ticket: &str, osc: bool) -> io::Result<()> {
         }
         let mut cursor = snapshot["cursor"].clone();
         loop {
-            let params = json!({"project":snapshot["project_id"],"cursor":cursor});
+            let params = json!({"project":snapshot["project"],"cursor":cursor});
             let events = tokio::select! {
                 result = call(home, "events.wait", params) => result?,
                 result = tokio::signal::ctrl_c() => {

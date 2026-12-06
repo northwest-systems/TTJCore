@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "ttjcore"
-version = "0.2.2"
+version = "2.0.0"
 dependencies = [
  "base64",
  "interprocess",

@@ -1,6 +1,6 @@
 # PowerShell 7での操作例
 
-TTJ 1.2.0対応の`ttjcore`をPATHに置き、新しいPowerShell 7で順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
+TTJ 2.0.0対応の`ttjcore`をPATHに置き、新しいPowerShell 7で順に実行します。専用の一時profileでProjectを作成し、名前の変更から作業完了まで確認します。
 
 ```powershell
 # サンプル専用のSQLiteを使ってCoreを起動する
@@ -28,9 +28,9 @@ $task = Ttj task.create ($audit + @{
     record = @{ title = "Project名を変更して確認する"; criteria = @("変更後の名前を取得できる") }
 })
 $ticket = Ttj ticket.create ($audit + @{ record = @{
-    task_id = $task.record.id; worker_id = $worker.record.id
+    task = $task.record.id; worker = $worker.record.id
     title = "Project名の更新と確認"
-    jobs = @(@{ title = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である"); run = $true })
+    jobs = @(@{ title = "Project名の確認"; criteria = @("名前がCLIサンプル（確認済み）である") })
 } })
 $jobId = $ticket.record.jobs[0].id
 
@@ -69,6 +69,7 @@ $snapshot = Ttj project.snapshot @{ id = $project.record.id }
     $snapshot.tasks[0].tickets[0].ticket.record
     $snapshot.tasks[0].tickets[0].jobs[0].record
 ) | Select-Object id, status | Format-Table -AutoSize
+ttjcore --home $sampleHome work board $project.record.id --json
 ttjcore --home $sampleHome stop
 ```
 

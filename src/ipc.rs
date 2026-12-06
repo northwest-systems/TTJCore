@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{LEGACY_PROTOCOL, PROTOCOL, rpc, store::Store, supported_protocol};
+use crate::{PROTOCOL_VERSION, rpc, store::Store, supported_protocol};
 #[cfg(not(windows))]
 use interprocess::local_socket::GenericFilePath;
 #[cfg(windows)]
@@ -200,14 +200,14 @@ async fn handle(
                 if let Ok(request)=&parsed {
                     let version=request["protocol"].as_str().and_then(supported_protocol);
                     if !authorized(request,token) {
-                        send(&mut writer,&failure(version.unwrap_or(PROTOCOL),request["id"].clone(),"Local Core authentication failed")).await?;
+                        send(&mut writer,&failure(version.unwrap_or(PROTOCOL_VERSION),request["id"].clone(),"Local Core authentication failed")).await?;
                         continue;
                     }
                     if request["method"]=="events.subscribe" || request["method"]=="core.stop" {
                         if request["jsonrpc"]!="2.0" || version.is_none()
                             || request.get("id").is_none()
                             || !request["id"].is_string() && !request["id"].is_number() && !request["id"].is_null() {
-                            send(&mut writer,&json!({"jsonrpc":"2.0","protocol":version.unwrap_or(PROTOCOL),"id":null,
+                            send(&mut writer,&json!({"jsonrpc":"2.0","protocol":version.unwrap_or(PROTOCOL_VERSION),"id":null,
                                 "error":{"code":-32600,"message":"A valid request id and protocol are required"}})).await?;
                             continue;
                         }
@@ -278,14 +278,23 @@ async fn call_core(info: &ConnectionInfo, mut request: Value) -> io::Result<Valu
 }
 
 async fn call_control(info: &ConnectionInfo, method: &str) -> io::Result<Value> {
-    let mut request =
-        json!({"jsonrpc":"2.0","protocol":PROTOCOL,"id":1,"method":method,"params":{}});
-    let response = call_core(info, request.clone()).await?;
-    if response["protocol"] == LEGACY_PROTOCOL && response.get("error").is_some() {
-        request["protocol"] = json!(LEGACY_PROTOCOL);
-        return call_core(info, request).await;
-    }
-    Ok(response)
+    call_core(
+        info,
+        json!({"jsonrpc":"2.0","protocol":PROTOCOL_VERSION,"id":1,"method":method,"params":{}}),
+    )
+    .await
+}
+
+pub(crate) async fn has_listener(home: &Path) -> bool {
+    let Ok(info) = read_info(home) else {
+        return false;
+    };
+    let Ok(name) = address(&info.endpoint) else {
+        return false;
+    };
+    tokio::time::timeout(std::time::Duration::from_millis(500), Stream::connect(name))
+        .await
+        .is_ok_and(|result| result.is_ok())
 }
 
 pub(crate) async fn running_settings(home: &Path) -> Option<(&'static str, Option<[u8; 32]>)> {

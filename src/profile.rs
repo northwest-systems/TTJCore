@@ -54,7 +54,7 @@ struct SavedSettings {
 }
 
 pub(crate) struct Settings {
-    database_url: String,
+    pub(crate) database_url: String,
     pub saved: bool,
 }
 
