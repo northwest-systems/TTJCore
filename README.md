@@ -167,7 +167,7 @@ Core プロファイルへの接続認証で操作を受け付け、`actor` を�
 
 DB 設定は `ensure`・`init`・`serve` が使います。`call`・`rpc`・`work` と各 UI は同じ profile の Core に接続し、DB へ直接接続しません。
 
-`ttjcore --home /path/to/profile migrate` は対象の Core を停止し、TTJ 1.2.0 形式の DB を 2.0.0 に移行します。既存の履歴、表示設定、レコードを変換して引き継ぎ、2.0.0 形式に合わない Worker / Knowledge ID は再採番します。CLI は移行の有無と停止前の起動状態を返します。実行後に Core を起動するには `ensure` を使います。
+`ttjcore --home /path/to/profile migrate` は対象の Core を停止し、TTJ 1.2.0 形式の DB を 2.0.0 に移行します。既存の履歴、表示設定、レコードを変換して引き継ぎ、旧 1.1.0 由来の `session` レコードは `ttj_history` を残したまま `ttj_records` から除き、2.0.0 形式に合わない Worker / Knowledge ID は再採番します。CLI は移行の有無と停止前の起動状態を返します。実行後に Core を起動するには `ensure` を使います。移行や保守のあいだ `ensure` による自動起動を抑止したい場合は、プロファイル直下に `no-autostart` ファイルを置くか環境変数 `TTJCORE_NO_AUTOSTART=1` を設定してください（旧版バイナリからの自動起動を防ぐには、先にインストール先の `ttjcore` を新版へ置き換えてから `migrate` してください）。
 
 ## API・LLMからの利用
 

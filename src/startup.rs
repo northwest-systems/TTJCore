@@ -31,6 +31,30 @@ impl Drop for StartupLock {
     }
 }
 
+const AUTOSTART_HOLD_FILE: &str = "no-autostart";
+
+fn check_autostart_allowed(home: &Path) -> io::Result<()> {
+    if std::env::var("TTJCORE_NO_AUTOSTART")
+        .ok()
+        .is_some_and(|value| {
+            let trimmed = value.trim();
+            trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+        })
+    {
+        return Err(io::Error::other(
+            "Core auto-start is disabled by TTJCORE_NO_AUTOSTART",
+        ));
+    }
+    let hold_path = home.join(AUTOSTART_HOLD_FILE);
+    if hold_path.exists() {
+        return Err(io::Error::other(format!(
+            "Core auto-start is disabled for this profile (remove {} to re-enable)",
+            hold_path.display()
+        )));
+    }
+    Ok(())
+}
+
 pub async fn migrate(home: &Path) -> std::result::Result<(bool, bool), String> {
     ipc::prepare_home(home).map_err(|error| error.to_string())?;
     let home = profile::absolute(home).map_err(|error| error.to_string())?;
@@ -49,17 +73,28 @@ pub async fn migrate(home: &Path) -> std::result::Result<(bool, bool), String> {
     let store = crate::store::Store::open(&settings.database_url, true, true)
         .await
         .map_err(|error| error.message)?;
-    let (transaction, migrated) = crate::migration::prepare(&store.db)
-        .await
-        .map_err(|error| error.message)?;
-    if was_running {
-        ipc::stop(&home).await.map_err(|error| error.to_string())?;
+    let outcome = async {
+        let (transaction, migrated) = crate::migration::prepare(&store.db)
+            .await
+            .map_err(|error| error.message)?;
+        if was_running && let Err(error) = ipc::stop(&home).await {
+            let _ = transaction.rollback().await;
+            return Err(error.to_string());
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| error.to_string())?;
+        if migrated {
+            crate::migration::ensure_read_indexes(&store.db)
+                .await
+                .map_err(|error| error.message)?;
+        }
+        Ok((migrated, was_running))
     }
-    transaction
-        .commit()
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok((migrated, was_running))
+    .await;
+    let _ = store.db.close().await;
+    outcome
 }
 
 #[cfg(windows)]
@@ -95,6 +130,7 @@ pub async fn ensure_profile(home: &Path, require_saved: bool) -> io::Result<()> 
     ipc::prepare_home(home)?;
     let home = profile::absolute(home)?;
     let home = home.as_path();
+    check_autostart_allowed(home)?;
     let settings = Settings::read(home, require_saved)?;
     let expected = settings.fingerprint();
     let saved = settings.saved;

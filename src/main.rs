@@ -33,6 +33,7 @@ Environment:
   config.json in the profile configures the DB and management actors.
   TTJCORE_DATABASE_URL selects SQLite (default) or PostgreSQL without config.json.
   TTJCORE_HOME selects the local Core profile for every command.
+  TTJCORE_NO_AUTOSTART=1 or a no-autostart file in the profile blocks ensure from starting Core.
 serve owns the DB; call and rpc connect to the running Core without TCP.
 rpc bridges JSON-RPC requests, responses and ttj.changed notifications over stdio.
 Mutations need actor; methods lists required fields. Use operation for retries and revision for updates.

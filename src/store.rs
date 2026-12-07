@@ -60,12 +60,11 @@ impl Store {
             .one(&db)
             .await?
             .ok_or_else(|| rule("Initialize the database with ttjcore init"))?;
-        if supported_protocol(&protocol.protocol).is_none()
-            && !(migrating && protocol.protocol == crate::migration::SOURCE_PROTOCOL)
-        {
+        if supported_protocol(&protocol.protocol).is_some() {
+            crate::migration::ensure_read_indexes(&db).await?;
+        } else if !(migrating && protocol.protocol == crate::migration::SOURCE_PROTOCOL) {
             return Err(rule("Unsupported database protocol"));
         }
-        crate::migration::ensure_read_indexes(&db).await?;
         let (changes, _) = tokio::sync::broadcast::channel(64);
         Ok(Self { db, changes })
     }
