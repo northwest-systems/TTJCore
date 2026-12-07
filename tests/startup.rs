@@ -591,3 +591,215 @@ async fn migrate_upgrades_existing_work_and_preserves_project_assets() {
         false
     );
 }
+
+#[tokio::test]
+async fn migrate_removes_legacy_session_records_and_keeps_session_history() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use serde_json::json;
+    use ttjcore::{
+        entity::{history, meta, record},
+        store::Store,
+    };
+
+    let profile =
+        Profile(ipc_temp_root().join(format!("ttj-migrate-session-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&profile.0).unwrap();
+    let path = profile.0.join("core.sqlite");
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        path.to_string_lossy().replace('\\', "/")
+    );
+    let store = Store::connect(&url, true).await.unwrap();
+    let project = "pj-abcdef-1";
+    let worker = "wkr-abcdef001";
+    let session = "ssn-3askdbpf-1";
+    for (id, kind, parent, deleted, body) in [
+        (
+            project,
+            "project",
+            None,
+            false,
+            json!({"id":project,"name":"Legacy project"}),
+        ),
+        (
+            worker,
+            "worker",
+            None,
+            false,
+            json!({"id":worker,"name":"Worker"}),
+        ),
+        (
+            session,
+            "session",
+            Some(worker),
+            true,
+            json!({"id":session,"started":"2026-11-27T05:55:25Z","worker_id":worker}),
+        ),
+    ] {
+        record::ActiveModel {
+            id: Set(id.into()),
+            kind: Set(kind.into()),
+            parent: Set(parent.map(str::to_owned)),
+            body: Set(body),
+            revision: Set(1),
+            started: Set(false),
+            deleted: Set(deleted),
+            active: Set(false),
+            flags: Set(json!({})),
+        }
+        .insert(&store.db)
+        .await
+        .unwrap();
+    }
+    history::ActiveModel {
+        operation: Set("op-session-1".into()),
+        project: Set(project.into()),
+        target: Set(session.into()),
+        event: Set("session.create".into()),
+        actor: Set(json!([session])),
+        timestamp: Set("2026-11-27T05:55:25Z".into()),
+        reason: Set("Legacy session".into()),
+        revision: Set(1),
+        before: Set(None),
+        after: Set(Some(json!({
+            "kind": "session",
+            "record": {"id": session, "started": "2026-11-27T05:55:25Z", "worker_id": worker},
+            "revision": 1,
+            "deleted": false
+        }))),
+        ..Default::default()
+    }
+    .insert(&store.db)
+    .await
+    .unwrap();
+    meta::ActiveModel {
+        id: Set(1),
+        protocol: Set("TTJ/1.2.0".into()),
+    }
+    .update(&store.db)
+    .await
+    .unwrap();
+    store.db.close().await.unwrap();
+
+    let cli = profile.command(&["migrate"]);
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let migrated: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(migrated["migrated"], true);
+    assert_eq!(migrated["protocol"], ttjcore::PROTOCOL_VERSION);
+
+    let store = Store::connect(&url, false).await.unwrap();
+    assert!(
+        record::Entity::find_by_id(session)
+            .one(&store.db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let timeline = store
+        .call("timeline.list", json!({"project": project}))
+        .await
+        .unwrap();
+    assert_eq!(timeline[0]["target"], session);
+    assert_eq!(timeline[0]["kind"], "session");
+    assert_eq!(timeline[0]["actor"], json!([session]));
+    store.db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_migrate_reports_kind_and_rolls_back_without_leaving_sqlite_journal() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use serde_json::json;
+    use ttjcore::{
+        entity::{meta, record},
+        store::Store,
+    };
+
+    let profile =
+        Profile(ipc_temp_root().join(format!("ttj-migrate-fail-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&profile.0).unwrap();
+    let path = profile.0.join("core.sqlite");
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        path.to_string_lossy().replace('\\', "/")
+    );
+    let store = Store::connect(&url, true).await.unwrap();
+    record::ActiveModel {
+        id: Set("unk-abcdef-1".into()),
+        kind: Set("mystery".into()),
+        parent: Set(None),
+        body: Set(json!({"id":"unk-abcdef-1"})),
+        revision: Set(1),
+        started: Set(false),
+        deleted: Set(false),
+        active: Set(false),
+        flags: Set(json!({})),
+    }
+    .insert(&store.db)
+    .await
+    .unwrap();
+    meta::ActiveModel {
+        id: Set(1),
+        protocol: Set("TTJ/1.2.0".into()),
+    }
+    .update(&store.db)
+    .await
+    .unwrap();
+    store.db.close().await.unwrap();
+
+    let cli = profile.command(&["migrate"]);
+    assert!(!cli.status.success());
+    assert!(cli.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&cli.stderr);
+    assert!(stderr.contains("unk-abcdef-1"), "{stderr}");
+    assert!(stderr.contains("kind 'mystery'"), "{stderr}");
+    assert!(stderr.contains("Unknown record kind"), "{stderr}");
+    assert!(stderr.contains("ttj_records"), "{stderr}");
+    assert!(
+        !profile.0.join("core.sqlite-journal").exists(),
+        "core.sqlite-journal must be cleaned up on rollback"
+    );
+
+    let db = sea_orm::Database::connect(&url).await.unwrap();
+    let current = meta::Entity::find_by_id(1).one(&db).await.unwrap().unwrap();
+    assert_eq!(current.protocol, "TTJ/1.2.0");
+    db.close().await.unwrap();
+}
+
+#[test]
+fn ensure_respects_no_autostart_hold_file_and_env_var() {
+    let profile =
+        Profile(ipc_temp_root().join(format!("ttj-no-autostart-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir_all(&profile.0).unwrap();
+
+    let blocked_by_env = Command::new(env!("CARGO_BIN_EXE_ttjcore"))
+        .arg("--home")
+        .arg(&profile.0)
+        .arg("ensure")
+        .env_remove("TTJCORE_DATABASE_URL")
+        .env("TTJCORE_NO_AUTOSTART", "1")
+        .output()
+        .unwrap();
+    assert!(!blocked_by_env.status.success());
+    assert!(String::from_utf8_lossy(&blocked_by_env.stderr).contains("TTJCORE_NO_AUTOSTART"));
+    assert!(!profile.0.join("connection.json").exists());
+
+    let hold = profile.0.join("no-autostart");
+    std::fs::write(&hold, "migration in progress\n").unwrap();
+    let blocked_by_file = profile.command(&["ensure"]);
+    assert!(!blocked_by_file.status.success());
+    assert!(String::from_utf8_lossy(&blocked_by_file.stderr).contains("no-autostart"));
+    assert!(!profile.0.join("connection.json").exists());
+
+    std::fs::remove_file(&hold).unwrap();
+    let started = profile.command(&["ensure"]);
+    assert!(
+        started.status.success(),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    assert!(profile.command(&["stop"]).status.success());
+}

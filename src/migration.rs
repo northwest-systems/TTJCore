@@ -15,18 +15,35 @@ pub(crate) const SOURCE_PROTOCOL: &str = "TTJ/1.2.0";
 /// Upgrade the persisted schema atomically. Old wire requests are rejected by the server.
 pub(crate) async fn prepare(db: &DatabaseConnection) -> Result<(DatabaseTransaction, bool)> {
     let transaction = db.begin().await?;
+    match prepare_in_tx(&transaction).await {
+        Ok(migrated) => Ok((transaction, migrated)),
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    }
+}
+
+async fn prepare_in_tx(transaction: &DatabaseTransaction) -> Result<bool> {
     let updated = meta::Entity::update_many()
         .col_expr(meta::Column::Protocol, Expr::value(PROTOCOL_VERSION))
         .filter(meta::Column::Id.eq(1))
         .filter(meta::Column::Protocol.eq(SOURCE_PROTOCOL))
-        .exec(&transaction)
+        .exec(transaction)
         .await?;
     if updated.rows_affected == 0 {
-        return Ok((transaction, false));
+        return Ok(false);
     }
 
+    // TTJ 1.1.0 -> 1.2.0 left soft-deleted session records in ttj_records;
+    // remove them while preserving ttj_history audit entries.
+    record::Entity::delete_many()
+        .filter(record::Column::Kind.eq("session"))
+        .exec(transaction)
+        .await?;
+
     let mut rows: BTreeMap<_, _> = record::Entity::find()
-        .all(&transaction)
+        .all(transaction)
         .await?
         .into_iter()
         .map(|row| (row.id.clone(), row))
@@ -212,13 +229,24 @@ pub(crate) async fn prepare(db: &DatabaseConnection) -> Result<(DatabaseTransact
             active: Set(false),
             flags: Set(json!({})),
         }
-        .insert(&transaction)
+        .insert(transaction)
         .await?;
     }
     for row in rows.values() {
         if !matches!(row.kind.as_str(), "watch" | "icon") {
-            document::check_record(&row.kind, &row.body)
-                .map_err(|error| rule(format!("Cannot migrate {}: {}", row.id, error.message)))?;
+            document::check_record(&row.kind, &row.body).map_err(|error| {
+                if error.message == "Unknown record kind" {
+                    rule(format!(
+                        "Cannot migrate {} (kind '{}'): Unknown record kind. Back up the database and remove or repair unsupported rows in ttj_records before retrying migrate",
+                        row.id, row.kind
+                    ))
+                } else {
+                    rule(format!(
+                        "Cannot migrate {} (kind '{}'): {}",
+                        row.id, row.kind, error.message
+                    ))
+                }
+            })?;
         }
         let mut update = record::Entity::update_many()
             .col_expr(record::Column::Body, Expr::value(row.body.clone()))
@@ -232,12 +260,12 @@ pub(crate) async fn prepare(db: &DatabaseConnection) -> Result<(DatabaseTransact
             history::Entity::update_many()
                 .col_expr(history::Column::Target, Expr::value(id.clone()))
                 .filter(history::Column::Target.eq(&row.id))
-                .exec(&transaction)
+                .exec(transaction)
                 .await?;
         }
-        update.exec(&transaction).await?;
+        update.exec(transaction).await?;
     }
-    Ok((transaction, true))
+    Ok(true)
 }
 
 fn fresh_id(prefix: &str) -> String {
