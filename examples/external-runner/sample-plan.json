@@ -1,0 +1,25 @@
+{
+  "project": "pj-release1-1",
+  "worker": "wkr-release01",
+  "actor": "wkr-release01",
+  "stages": [
+    {
+      "title": "リリース前の確認手順をまとめる",
+      "criteria": [
+        "release-checklist.md にテスト、変更履歴、配布物の確認項目がある",
+        "各項目に合格条件が書かれている"
+      ],
+      "exclusions": ["ソースコードや CI 設定の変更"],
+      "permissions": ["release-checklist.md の作成・編集"]
+    },
+    {
+      "title": "リリースチェックリストに切り戻し手順を追記する",
+      "criteria": [
+        "release-checklist.md に切り戻しを判断する条件と確認手順がある",
+        "前のステージで作成した確認項目が残っている"
+      ],
+      "exclusions": ["実際のリリースや切り戻しの実行"],
+      "permissions": ["release-checklist.md の編集"]
+    }
+  ]
+}

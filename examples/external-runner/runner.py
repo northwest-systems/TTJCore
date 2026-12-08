@@ -20,9 +20,14 @@ import subprocess
 import sys
 import tempfile
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
+
+if __name__ == "__main__":
+    from runner import main
+
+    sys.exit(main())
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +328,11 @@ class MockVerifierAdapter(VerifierAdapter):
         return self.outcomes[min(index, len(self.outcomes) - 1)]
 
 
+class _PassThroughVerifier(VerifierAdapter):
+    def verify(self, work_summary: Mapping[str, Any], diff_or_workspace: str | None) -> VerifyOutcome:
+        return VerifyOutcome(passed=True)
+
+
 # ---------------------------------------------------------------------------
 # ランナー
 # ---------------------------------------------------------------------------
@@ -509,15 +519,7 @@ def run_demo(binary: str | os.PathLike[str]) -> dict[str, Any]:
         shutil.rmtree(home, ignore_errors=True)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="TTJCore external runner (reference implementation)")
-    parser.add_argument("--demo", action="store_true", help="モックでエンドツーエンドのデモを実行")
-    parser.add_argument("--ttjcore", default=None, help="ttjcore バイナリのパス（既定: target/debug/ttjcore）")
-    args = parser.parse_args(argv)
-    if not args.demo:
-        parser.print_help()
-        return 2
-    binary = args.ttjcore or str(default_ttjcore_path())
+def _run_demo_cli(binary: str) -> int:
     if not Path(binary).exists() and shutil.which(binary) is None:
         print(f"ttjcore binary not found: {binary}", file=sys.stderr)
         return 1
@@ -528,5 +530,126 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0 if ok else 1
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def _load_plan(path: Path, workdir: Path) -> tuple[dict[str, str], list[StageSpec]]:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    fields = ("project", "worker", "actor")
+    if not isinstance(data, dict) or any(
+        not isinstance(data.get(key), str) or not data[key].strip() for key in fields
+    ):
+        raise ValueError("計画の project、worker、actor には空でない文字列が必要です")
+    if not isinstance(data.get("stages"), list) or not data["stages"]:
+        raise ValueError("計画の stages には 1 件以上のステージが必要です")
+
+    stages = []
+    for index, item in enumerate(data["stages"], 1):
+        try:
+            if not isinstance(item, dict):
+                raise ValueError("オブジェクトが必要です")
+            stage = StageSpec(**item)
+            if not isinstance(stage.title, str) or not stage.title.strip():
+                raise ValueError("title には空でない文字列が必要です")
+            for key in ("criteria", "exclusions", "permissions"):
+                values = getattr(stage, key)
+                if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+                    raise ValueError(f"{key} には文字列の配列が必要です")
+            if not isinstance(stage.noask, bool):
+                raise ValueError("noask には真偽値が必要です")
+            if stage.workspace is not None:
+                if not isinstance(stage.workspace, str) or not stage.workspace.strip():
+                    raise ValueError("workspace にはディレクトリのパスが必要です")
+                stage.workspace = str((workdir / stage.workspace).resolve())
+            stages.append(stage)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"stages[{index - 1}]: {exc}") from exc
+    return {key: data[key] for key in fields}, stages
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    from adapters import CommandVerifierAdapter, MODEL_ALIASES, PRESETS, resolve_agent_spec
+
+    parser = argparse.ArgumentParser(description="TTJCore external runner (reference implementation)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--demo", action="store_true", help="モックでエンドツーエンドのデモを実行")
+    mode.add_argument("--list-presets", action="store_true", help="既定プリセットとモデルの別名を表示")
+    mode.add_argument("--plan", type=Path, help="JSON 計画を実行")
+    parser.add_argument("--preset", choices=PRESETS, default="codex", help="使用するプリセット（既定 codex）")
+    parser.add_argument("--agent", help="担当エージェントの provider:model または cmd:command")
+    escalation = parser.add_mutually_exclusive_group()
+    escalation.add_argument("--escalation", help="上位エージェントの provider:model または cmd:command")
+    escalation.add_argument("--no-escalation", action="store_true", help="上位エージェントへの切替を無効化")
+    parser.add_argument("--verify-cmd", help="各試行後にシェルで実行する検証コマンド")
+    parser.add_argument("--workdir", type=Path, default=Path("."), help="エージェントの作業ディレクトリ")
+    parser.add_argument("--home", type=Path, help="TTJCore のプロファイルディレクトリ")
+    parser.add_argument("--binary", "--ttjcore", help="ttjcore バイナリ（既定 target/debug/ttjcore）")
+    parser.add_argument("--escalate-after", type=int, default=2, help="上位切替までの検証失敗回数")
+    parser.add_argument("--max-attempts", type=int, default=4, help="1 ステージあたりの最大試行回数")
+    parser.add_argument("--codex-sandbox", help="Codex のサンドボックスモード")
+    parser.add_argument("--dry-run", action="store_true", help="計画とコマンドのプレビューを表示")
+    args = parser.parse_args(argv)
+
+    if args.dry_run and args.plan is None:
+        parser.error("--dry-run requires --plan")
+    if args.list_presets:
+        print(json.dumps({"presets": PRESETS, "model_aliases": MODEL_ALIASES}, ensure_ascii=False, indent=2))
+        return 0
+    binary = args.binary or str(default_ttjcore_path())
+    if args.demo:
+        return _run_demo_cli(binary)
+    if args.plan is None:
+        parser.print_help()
+        return 2
+    if min(args.escalate_after, args.max_attempts) < 1:
+        parser.error("--escalate-after and --max-attempts must be positive")
+    if args.verify_cmd is not None and not args.verify_cmd.strip():
+        parser.error("--verify-cmd requires a command")
+
+    workdir = args.workdir.resolve()
+    preset = PRESETS[args.preset]
+    agent_spec = args.agent if args.agent is not None else preset["agent"]
+    escalation_spec = args.escalation if args.escalation is not None else preset["escalation"]
+    try:
+        plan_fields, stages = _load_plan(args.plan, workdir)
+        agent = resolve_agent_spec(agent_spec, workdir, codex_sandbox=args.codex_sandbox)
+        upper = (resolve_agent_spec(escalation_spec, workdir, codex_sandbox=args.codex_sandbox)
+                 if not args.no_escalation else None)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+    warning = "--verify-cmd が指定されていないため、独立検証を省略します"
+    verifier = (CommandVerifierAdapter(args.verify_cmd, workdir) if args.verify_cmd is not None
+                else _PassThroughVerifier())
+    if args.dry_run:
+        def preview(adapter, spec: str) -> dict[str, Any]:
+            command = adapter.command if isinstance(adapter, SubprocessAgentAdapter) else adapter.command()
+            return {"spec": spec, "name": adapter.name, "argv": command, "cwd": str(workdir)}
+
+        configuration = {
+            "preset": args.preset,
+            "agent": preview(agent, agent_spec),
+            "escalation": preview(upper, escalation_spec) if upper is not None else None,
+            "verifier": {"command": verifier.command, "shell": True, "default_cwd": str(workdir)}
+            if isinstance(verifier, CommandVerifierAdapter) else {"warning": warning},
+            "workdir": str(workdir),
+            "binary": binary,
+            "home": str(args.home) if args.home is not None else None,
+            "escalate_after": args.escalate_after,
+            "max_attempts": args.max_attempts,
+            "plan": {**plan_fields, "stages": [asdict(stage) for stage in stages]},
+        }
+        print(json.dumps(configuration, ensure_ascii=False, indent=2))
+        return 0
+
+    if not workdir.is_dir():
+        parser.error(f"作業ディレクトリが見つかりません: {workdir}")
+    if args.verify_cmd is None:
+        print(f"警告: {warning}", file=sys.stderr)
+    client = TtjCoreClient(binary, args.home)
+    policy = ThresholdEscalationPolicy(args.escalate_after, args.max_attempts)
+    runner = ExternalRunner(client, agent, verifier, escalation_agent=upper, policy=policy, **plan_fields)
+    try:
+        result = runner.run(stages)
+    except (AgentError, TtjCoreError, OSError, subprocess.TimeoutExpired) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    return 0 if all(stage.status == "done" for stage in result.stages) else 1

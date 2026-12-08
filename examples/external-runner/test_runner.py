@@ -9,17 +9,23 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from runner import (  # noqa: E402
-    AgentOutcome, ExternalRunner, MockAgentAdapter, MockVerifierAdapter, StageSpec,
+    AgentError, AgentOutcome, ExternalRunner, MockAgentAdapter, MockVerifierAdapter, StageSpec,
     SubprocessAgentAdapter, ThresholdEscalationPolicy, TtjCoreClient, VerifyOutcome,
     default_ttjcore_path,
+)
+from adapters import (  # noqa: E402
+    MODEL_ALIASES, OUTCOME_JSON_SCHEMA, PRESETS, AgyAgentAdapter, ClaudeAgentAdapter,
+    CodexAgentAdapter, CommandVerifierAdapter, parse_outcome_json, resolve_agent_spec,
 )
 
 
@@ -161,6 +167,322 @@ class RunnerTests(RunnerTestBase):
         watch = self.client.watch_upsert("pj-runner01-1", "wkr-runner001", "github_ci", "pipeline-1",
                                          ticket_id=summary.stages[0].ticket)
         self.assertTrue(watch)
+
+
+_SHIM = '''
+import json
+import sys
+from pathlib import Path
+
+script = Path(__file__)
+options = json.loads(script.with_suffix(".json").read_text(encoding="utf-8"))
+args = sys.argv[1:]
+stdin = sys.stdin.buffer.read().decode("utf-8")
+schema_flag = "--output-schema" if "--output-schema" in args else "--json-schema"
+schema_arg = args[args.index(schema_flag) + 1]
+schema_file = None if schema_arg.startswith("{") else Path(schema_arg)
+schema = json.loads(schema_file.read_text(encoding="utf-8") if schema_file else schema_arg)
+trace = dict(args=args, stdin=stdin, schema=schema, cwd=str(Path.cwd()))
+with script.with_suffix(".log").open("a", encoding="utf-8") as log:
+    log.write(json.dumps(trace) + "\\n")
+
+if options.get("error"):
+    sys.stderr.write("shim failure")
+    sys.exit(options["error"])
+if options.get("marker"):
+    Path(options["marker"]).touch()
+if "output_file" in options:
+    out_file = Path(args[args.index("-o") + 1])
+    out_file.write_text(json.dumps(options["output_file"], ensure_ascii=False), encoding="utf-8")
+sys.stdout.buffer.write(options.get("stdout", "").encode("utf-8"))
+'''
+
+_OUTCOME = {
+    "result": "実装結果",
+    "artifacts": ["file:note.txt"],
+    "findings": [{"kind": "issue", "summary": "未使用の旧ファイル", "paths": ["legacy.txt"]}],
+    "blocked_question": "どちらの仕様ですか？",
+}
+_EXAMPLE = Path(__file__).resolve().parent
+
+
+def _shim(directory: Path, name: str, **options) -> tuple[list[str], Path]:
+    script = directory / f"{name}.py"
+    script.write_text(_SHIM, encoding="utf-8")
+    script.with_suffix(".json").write_text(json.dumps(options), encoding="utf-8")
+    return [sys.executable, str(script)], script.with_suffix(".log")
+
+
+def _read_trace(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+class AdapterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="external-runner-shim-")
+        self.addCleanup(temp.cleanup)
+        self.workdir = Path(temp.name).resolve()
+        self.stage = StageSpec("実装ステージ", ["動く"])
+        self.brief = "作業ブリーフ"
+
+    def assert_prompt(self, prompt: str) -> None:
+        for text in (self.brief, self.stage.title, "Do not invoke the ttjcore CLI",
+                     "blocked_question", "findings", "Return only"):
+            self.assertIn(text, prompt)
+
+    def test_presets_and_resolver(self) -> None:
+        expected = {
+            "codex": ("gpt-6-luna", "gpt-6.2-sol"),
+            "claude": ("haiku", "opus"),
+            "agy": ("claude-sonnet-5-5-medium", "gemini-4-neon-high"),
+        }
+        self.assertEqual(set(PRESETS), set(expected))
+        for provider, models in expected.items():
+            with self.subTest(provider=provider), patch.dict(os.environ, {f"{provider.upper()}_BIN": sys.executable}):
+                resolved = [resolve_agent_spec(PRESETS[provider][tier], self.workdir)
+                            for tier in ("agent", "escalation")]
+                self.assertEqual(tuple(agent.model for agent in resolved), models)
+                self.assertEqual(resolved[0].command()[0], sys.executable)
+                self.assertEqual(resolve_agent_spec(f"{provider}:custom-model", self.workdir).model,
+                                 "custom-model")
+                for alias, model in MODEL_ALIASES[provider].items():
+                    self.assertEqual(resolve_agent_spec(f"{provider}:{alias}", self.workdir).model, model)
+        custom = resolve_agent_spec('cmd:tool "two words"', self.workdir)
+        self.assertEqual(custom.command, ["tool", "two words"])
+        with self.assertRaises(ValueError):
+            resolve_agent_spec("unknown:model", self.workdir)
+
+    def test_parse_outcome_json(self) -> None:
+        outcome_json = json.dumps(_OUTCOME, ensure_ascii=False)
+        for text in (outcome_json, f"diagnostic {{oops}}\n```json\n{outcome_json}\n```\n"):
+            self.assertEqual(parse_outcome_json(text), AgentOutcome(**_OUTCOME))
+        for fields in ({"artifacts": [1]}, {"findings": [{"kind": "unknown", "summary": "x", "paths": []}]},
+                       {"findings": [{"kind": "issue", "summary": "x"}]}, {"blocked_question": False},
+                       {"unexpected": "field"}):
+            with self.subTest(fields=fields), self.assertRaises(AgentError):
+                parse_outcome_json(json.dumps({**_OUTCOME, **fields}))
+        with self.assertRaises(AgentError):
+            parse_outcome_json('{"result":"missing required fields"}')
+        with self.assertRaises(AgentError):
+            parse_outcome_json(json.dumps([_OUTCOME]))
+
+    def test_codex_output_file_and_default_approval(self) -> None:
+        binary, trace_path = _shim(self.workdir, "codex", output_file=_OUTCOME, stdout="diagnostic")
+        agent = CodexAgentAdapter("gpt-6-luna", self.workdir, binary)
+        self.assertEqual(agent.implement(self.brief, self.stage), AgentOutcome(**_OUTCOME))
+        trace, = _read_trace(trace_path)
+        schema, out = Path(trace["args"][-4]), Path(trace["args"][-2])
+        self.assertEqual(trace["args"], [
+            "exec", "-C", str(self.workdir), "-m", "gpt-6-luna", "--approve-for-me",
+            "--output-schema", str(schema), "-o", str(out), "-",
+        ])
+        self.assertEqual(trace["schema"], OUTCOME_JSON_SCHEMA)
+        self.assertEqual(Path(trace["cwd"]), self.workdir)
+        self.assert_prompt(trace["stdin"])
+        self.assertFalse(schema.exists())
+        self.assertFalse(out.exists())
+
+    def test_codex_stdout_fallback_with_explicit_sandbox(self) -> None:
+        binary, trace_path = _shim(self.workdir, "codex", stdout=json.dumps(_OUTCOME))
+        agent = CodexAgentAdapter("gpt-6.2-sol", self.workdir, binary, sandbox="danger-full-access")
+        self.assertEqual(agent.implement(self.brief, self.stage), AgentOutcome(**_OUTCOME))
+        trace, = _read_trace(trace_path)
+        self.assertEqual(trace["args"][5:7], ["-s", "danger-full-access"])
+        self.assertNotIn("--approve-for-me", trace["args"])
+        self.assertFalse(Path(trace["args"][-4]).exists())
+
+    def test_claude_response_envelopes(self) -> None:
+        envelopes = [
+            {"structured_output": _OUTCOME, "result": "ignored"},
+            {"result": f"```json\n{json.dumps(_OUTCOME)}\n```"},
+            _OUTCOME,
+        ]
+        for index, envelope in enumerate(envelopes):
+            with self.subTest(envelope=envelope):
+                binary, trace_path = _shim(self.workdir, f"claude-{index}", stdout=json.dumps(envelope))
+                agent = ClaudeAgentAdapter("haiku", self.workdir, binary)
+                self.assertEqual(agent.implement(self.brief, self.stage), AgentOutcome(**_OUTCOME))
+                trace, = _read_trace(trace_path)
+                self.assertEqual(trace["args"], [
+                    "-p", "--model", "haiku", "--output-format", "json",
+                    "--json-schema", trace["args"][6], "--permission-mode", "acceptEdits",
+                ])
+                self.assertEqual(trace["schema"], OUTCOME_JSON_SCHEMA)
+                self.assertEqual(Path(trace["cwd"]), self.workdir)
+                self.assert_prompt(trace["stdin"])
+
+    def test_agy_stream_and_schema_cleanup(self) -> None:
+        raw = json.dumps(_OUTCOME, ensure_ascii=False)
+        events = [
+            {"event": "result", "result": raw},
+            {"event": "result", "structured_output": _OUTCOME},
+            {"event": "assistant", "message": {"content": [{"type": "text", "text": raw}]}},
+        ]
+        for index, event in enumerate(events):
+            with self.subTest(event=event):
+                stdout = "\n".join(("diagnostic", json.dumps({"event": "start"}), json.dumps(event)))
+                binary, trace_path = _shim(self.workdir, f"agy-{index}", stdout=stdout)
+                agent = AgyAgentAdapter("gemini-4-neon-high", self.workdir, binary)
+                self.assertEqual(agent.implement(self.brief + "長文" * 9000, self.stage), AgentOutcome(**_OUTCOME))
+                trace, = _read_trace(trace_path)
+                schema = Path(trace["args"][-1])
+                self.assertEqual(trace["args"], [
+                    "--input-format", "stream-json", "--output-format", "stream-json",
+                    "--mode", "accept-edits", "--dangerously-skip-permissions",
+                    "--model", "gemini-4-neon-high", "--json-schema", str(schema),
+                ])
+                self.assertEqual(trace["schema"], OUTCOME_JSON_SCHEMA)
+                self.assertEqual(Path(trace["cwd"]), self.workdir)
+                self.assertEqual(len(trace["stdin"].splitlines()), 1)
+                self.assertTrue(trace["stdin"].endswith("\n"))
+                envelope = json.loads(trace["stdin"])
+                self.assertEqual(envelope["event"], "user")
+                self.assert_prompt(envelope["message"]["content"])
+                self.assertIn("長文" * 9000, envelope["message"]["content"])
+                self.assertFalse(schema.exists())
+
+    def test_agy_uses_final_valid_outcome_from_text_chunks(self) -> None:
+        final = {**_OUTCOME, "blocked_question": None}
+        raw = json.dumps(final, ensure_ascii=False)
+        events = [
+            {"event": "result", "structured_output": _OUTCOME},
+            {"event": "assistant", "delta": {"text": raw[:30]}},
+            {"event": "assistant", "delta": {"text": raw[30:]}},
+            {"event": "result", "result": "invalid outcome"},
+            {"event": "user", "message": {"content": json.dumps(_OUTCOME)}},
+        ]
+        binary, trace_path = _shim(self.workdir, "agy", stdout="\n".join(map(json.dumps, events)))
+        agent = AgyAgentAdapter("custom-model", self.workdir, binary, skip_permissions=False)
+        self.assertEqual(agent.implement(self.brief, self.stage), AgentOutcome(**final))
+        self.assertNotIn("--dangerously-skip-permissions", _read_trace(trace_path)[0]["args"])
+
+    def test_agent_temp_files_cleaned_after_failure(self) -> None:
+        for adapter, schema_flag in ((CodexAgentAdapter, "--output-schema"), (AgyAgentAdapter, "--json-schema")):
+            with self.subTest(adapter=adapter):
+                binary, trace_path = _shim(self.workdir, adapter.provider, error=7)
+                with self.assertRaisesRegex(AgentError, "exited 7: shim failure"):
+                    adapter("test", self.workdir, binary).implement(self.brief, self.stage)
+                trace, = _read_trace(trace_path)
+                schema = Path(trace["args"][trace["args"].index(schema_flag) + 1])
+                self.assertFalse(schema.exists())
+                self.assertFalse(schema.parent.exists())
+
+    def test_command_verifier(self) -> None:
+        workspace = self.workdir / "stage-space"
+        workspace.mkdir()
+        (workspace / "marker").touch()
+        check = [sys.executable, "-c", "from pathlib import Path; assert Path('marker').is_file()"]
+        self.assertTrue(CommandVerifierAdapter(check, self.workdir).verify({}, str(workspace)).passed)
+        self.assertTrue(CommandVerifierAdapter(check, workspace).verify({}, None).passed)
+        self.assertTrue(CommandVerifierAdapter("echo verified", workspace).verify({}, None).passed)
+        fail = [sys.executable, "-c", "import sys; print('x' * 1300); sys.stderr.write('failed'); sys.exit(7)"]
+        verdict = CommandVerifierAdapter(fail, self.workdir).verify({}, None)
+        self.assertFalse(verdict.passed)
+        self.assertEqual(verdict.missing, ["検証コマンド失敗 (exit 7)"])
+        self.assertEqual(verdict.feedback, ("x" * 1300 + "\nfailed")[-1200:])
+
+
+class PlanCliTests(unittest.TestCase):
+    def cli(self, *arguments: str, env: dict | None = None) -> dict:
+        proc = subprocess.run([sys.executable, "-B", str(_EXAMPLE / "runner.py"), *arguments],
+                              capture_output=True, encoding="utf-8", env=env, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_list_presets(self) -> None:
+        result = self.cli("--list-presets")
+        self.assertEqual(result["presets"], PRESETS)
+        self.assertEqual(result["model_aliases"], MODEL_ALIASES)
+        self.assertIn("Claude & GPT 枠", result["presets"]["agy"]["quota_note"])
+        self.assertIn("Gemini Neon 枠", result["presets"]["agy"]["quota_note"])
+
+    def test_agy_dry_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "missing-home"
+            result = self.cli("--dry-run", "--plan", str(_EXAMPLE / "sample-plan.json"), "--preset", "agy",
+                              "--verify-cmd", "python -c 'print(1)'", "--home", str(home),
+                              "--binary", "nonexistent-ttjcore", env={**os.environ, "AGY_BIN": "nonexistent-agy"})
+            self.assertFalse(home.exists())
+        self.assertEqual(len(result["plan"]["stages"]), 2)
+        self.assertEqual(result["agent"]["argv"], [
+            "nonexistent-agy", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--mode", "accept-edits", "--dangerously-skip-permissions",
+            "--model", "claude-sonnet-5-5-medium", "--json-schema", "<schema-file>",
+        ])
+        self.assertEqual(result["escalation"]["name"], "agy:gemini-4-neon-high")
+        self.assertEqual(result["verifier"]["command"], "python -c 'print(1)'")
+        self.assertTrue(result["verifier"]["shell"])
+
+    def test_cross_provider_cli_overrides(self) -> None:
+        args = ("--dry-run", "--plan", str(_EXAMPLE / "sample-plan.json"), "--preset", "claude",
+                "--agent", "codex:luna", "--codex-sandbox", "workspace-write")
+        result = self.cli(*args, "--escalation", "agy:neon")
+        self.assertEqual(result["agent"]["name"], "codex:gpt-6-luna")
+        self.assertEqual(result["escalation"]["name"], "agy:gemini-4-neon-high")
+        self.assertIn("workspace-write", result["agent"]["argv"])
+        self.assertNotIn("--approve-for-me", result["agent"]["argv"])
+        self.assertIn("warning", result["verifier"])
+        self.assertIsNone(self.cli(*args, "--no-escalation")["escalation"])
+
+
+class AdapterIntegrationTests(RunnerTestBase):
+    def test_codex_to_agy_against_real_core(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workdir = Path(directory).resolve()
+            weak = {**_OUTCOME, "blocked_question": None}
+            strong = {**weak, "result": "上位モデルが修正"}
+            codex, codex_trace = _shim(workdir, "codex", output_file=weak)
+            agy, agy_trace = _shim(workdir, "agy", marker="verified",
+                                   stdout=json.dumps({"event": "result", "structured_output": strong}))
+            verifier = CommandVerifierAdapter([
+                sys.executable, "-c",
+                "from pathlib import Path; import sys; "
+                "sys.exit(0 if Path('verified').exists() else 'marker missing')",
+            ], workdir)
+            runner = self.make_runner(CodexAgentAdapter("gpt-6-luna", workdir, codex), verifier,
+                                      AgyAgentAdapter("gemini-4-neon-high", workdir, agy))
+            summary = runner.run([StageSpec("記録を作成", ["マーカーが存在する"])])
+            codex_calls = _read_trace(codex_trace)
+            agy_call, = _read_trace(agy_trace)
+        stage, = summary.stages
+        self.assertTrue(summary.escalated)
+        self.assertEqual(stage.status, "done")
+        self.assertEqual(stage.agents_used, ["codex:gpt-6-luna", "codex:gpt-6-luna", "agy:gemini-4-neon-high"])
+        self.assertEqual(len(codex_calls), 2)
+        self.assertIn(stage.job, codex_calls[0]["stdin"])
+        self.assertIn("marker missing", codex_calls[1]["stdin"])
+        self.assertIn("marker missing", json.loads(agy_call["stdin"])["message"]["content"])
+        self.assertEqual(summary.cli_retries, 0)
+        self.assertEqual(summary.findings_reported, 1)
+        self.assertEqual(summary.findings_duplicates_suppressed, 2)
+        self.assertEqual(summary.artifacts, ["file:note.txt"])
+        job = self.client.snapshot(stage.job)["job"]["record"]
+        self.assertEqual(job["status"], "completed")
+        self.assertEqual(job["result"], strong["result"])
+
+    def test_sample_plan_cli_runs_all_stages(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="external-runner workdir ") as directory:
+            workdir = Path(directory)
+            script = workdir / "plan shim.py"
+            script.write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "stage = json.load(sys.stdin)['stage']\n"
+                "Path('release-checklist.md').write_text(stage['title'], encoding='utf-8')\n"
+                "print(json.dumps({'result': stage['title'], 'artifacts': ['file:release-checklist.md']}))\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run([
+                sys.executable, "-B", str(_EXAMPLE / "runner.py"), "--plan", str(_EXAMPLE / "sample-plan.json"),
+                "--agent", f'cmd:"{sys.executable}" "plan shim.py"', "--no-escalation",
+                "--workdir", str(workdir), "--home", self.home, "--binary", self.client.binary,
+                "--verify-cmd", 'python -c "from pathlib import Path; assert Path(\'release-checklist.md\').is_file()"',
+            ], capture_output=True, encoding="utf-8", timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue((workdir / "release-checklist.md").is_file())
+        result = json.loads(proc.stdout)
+        self.assertEqual([stage["status"] for stage in result["stages"]], ["done", "done"])
+        self.assertEqual(result["cli_retries"], 0)
 
 
 if __name__ == "__main__":
