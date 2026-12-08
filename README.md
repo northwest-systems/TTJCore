@@ -7,7 +7,7 @@
 
 ## 概要
 
-[TTJ 2.0.0](https://github.com/northwest-systems/TTJ) に準拠した、Rust 製 CLI・ポートレス JSON-RPC バックエンドです（v0.3.1）。UI や外部ランナーとは独立して動作し、OS IPC（Windows Named Pipe / Linux・macOS Unix Domain Socket）経由で接続します。
+[TTJ 2.0.0](https://github.com/northwest-systems/TTJ) に準拠した、Rust 製 CLI・ポートレス JSON-RPC バックエンドです（v0.3.2）。UI や外部ランナーとは独立して動作し、OS IPC（Windows Named Pipe / Linux・macOS Unix Domain Socket）経由で接続します。
 
 - **永続化とトランザクション**：SQLite を標準とし、SeaORM を介して PostgreSQL へ切り替えられます。変更・履歴・再送結果を同一トランザクションで保存します。
 - **長期資産と 3 ビュー分離**：`Project` 配下に `Knowledge`・`Artifact`・`Finding` を永続保管（`task.purge` 後も保護）し、作業再開用の `ticket.brief`・監視用の `project.board`・交換用の `document.export` を用途別に提供します。
