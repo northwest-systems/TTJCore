@@ -10,13 +10,14 @@ Usage:
   ttjcore migrate
   ttjcore serve
   ttjcore stop
-  ttjcore methods
+  ttjcore methods [--names | PREFIX-OR-NAME]
   ttjcore call METHOD [--params JSON | --file FILE]
   ttjcore rpc
   ttjcore watch TICKET [--osc7501]
   ttjcore work list [--project ID] [--active]
+  ttjcore work projects|workers [--json]
   ttjcore work brief TICKET-OR-JOB
-  ttjcore work quick-start --project ID --worker ID --title TEXT --criteria TEXT [--criteria TEXT ...] [--exclusion TEXT ...] [--permission TEXT ...] [--noask]
+  ttjcore work quick-start --project ID --worker ID --title TEXT --criteria TEXT [--job SPEC ...] [--path PATH ...]
   ttjcore work start TICKET-OR-JOB --actor ID
   ttjcore work done JOB --actor ID --result TEXT [--artifact URI ...] [--complete-task]
   ttjcore work block ID --actor ID --category KIND --reason TEXT
@@ -83,10 +84,29 @@ async fn run() -> std::result::Result<(), String> {
         return Ok(());
     }
     if command == "methods" {
-        println!(
-            "{}",
-            json!({"protocol":PROTOCOL_VERSION,"result":ttjcore::store::discover()})
-        );
+        let discovery = ttjcore::store::discover();
+        let methods = discovery["methods"].as_array().unwrap();
+        let output = match &args[1..] {
+            [] => json!({"protocol":PROTOCOL_VERSION,"result":discovery}),
+            [flag] if flag == "--names" => {
+                let names: Vec<_> = methods.iter().map(|method| &method["name"]).collect();
+                json!({"protocol":PROTOCOL_VERSION,"methods":names})
+            }
+            [filter] if !filter.starts_with('-') && !filter.is_empty() => {
+                let matches: Vec<_> =
+                    if let Some(exact) = methods.iter().find(|method| method["name"] == *filter) {
+                        vec![exact]
+                    } else {
+                        methods
+                            .iter()
+                            .filter(|method| method["name"].as_str().unwrap().starts_with(filter))
+                            .collect()
+                    };
+                json!({"protocol":PROTOCOL_VERSION,"result":{"methods":matches}})
+            }
+            _ => return Err("Use methods [--names | PREFIX-OR-NAME]".into()),
+        };
+        println!("{output}");
         return Ok(());
     }
     if command == "migrate" {

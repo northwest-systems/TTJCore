@@ -3,8 +3,9 @@
 TTJCore exchanges JSON-RPC messages with `protocol: "TTJ/2.0.0"`. Start a
 profile with `ttjcore ensure`. Use `ttjcore call METHOD --params JSON`
 for one request or `ttjcore rpc` for a persistent newline-delimited stdio
-bridge. Run `ttjcore methods` for RPC parameters and `ttjcore work --help`
-for high-level commands. Pass `--json` for structured CLI output.
+bridge. Use `ttjcore methods --names` to list RPC names or `ttjcore methods <prefix-or-name>`
+for matching method parameters. Run `ttjcore work --help` for high-level commands.
+Pass `--json` for structured work CLI output.
 
 ```json
 {"jsonrpc":"2.0","protocol":"TTJ/2.0.0","id":1,"method":"ticket.brief","params":{"id":"tkt-abcdef-1"}}
@@ -17,6 +18,9 @@ parameters to replay a write. Record reads return a wrapper with `kind`,
 `record`, `revision`, `started`, `deleted`, `active`, `constraints`, and `display`.
 
 ## Plan and execute
+
+`ttjcore work quick-start` accepts repeatable `--job "Title::criterion"` and
+`--path PATH` options. Paths apply to the Ticket. Job criteria default to the Job title.
 
 | Operation | Parameters |
 | --- | --- |
@@ -40,6 +44,8 @@ is an Artifact ID or a new record with `title`, `kind`, `uri`, and `summary`.
 
 ## Project records
 
+- `ttjcore work projects` and `ttjcore work workers` list IDs and names.
+  `project.list` with `{"summary":true}` returns Project metadata without child records.
 - `knowledge.create` takes Project `parent`, `record.content`, and optional
   `record.prev`. Replacement retires the previous version. Use `knowledge.list`
   with `ticket` or `task` for active Knowledge in that scope.
