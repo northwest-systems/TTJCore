@@ -113,6 +113,107 @@ async fn get(home: &Path, id: &str) -> CliResult<Value> {
     .await
 }
 
+async fn start_job(home: &Path, job: &Value, actor: &str) -> CliResult<Value> {
+    let id = job["record"]["id"]
+        .as_str()
+        .ok_or("Ticket has no current Job")?;
+    call(
+        home,
+        "status.set",
+        json!({"actor":[actor],"id":id,"revision":job["revision"],"status":"doing"}),
+    )
+    .await?;
+    brief(home, id).await
+}
+
+async fn quick_start(home: &Path, opts: &Options<'_>) -> CliResult<Value> {
+    let worker = opts.require("--worker")?;
+    let project = opts.require("--project")?;
+    let title = opts.require("--title")?;
+    let task_record = json!({"title":title,"criteria":opts.all("--criteria")});
+    let paths = opts.all("--path");
+    let specs = opts.all("--job");
+    let exclusions = opts.all("--exclusion");
+    let permissions = opts.all("--permission");
+    let noask = opts.has("--noask");
+
+    if specs.is_empty() && paths.is_empty() {
+        let value = call(
+            home,
+            "task.create_one_shot",
+            json!({
+                "actor":[worker],"worker":worker,"parent":project,"record":task_record,
+                "exclusions":exclusions,"permissions":permissions,"noask":noask,"start":true
+            }),
+        )
+        .await?;
+        let id = value["value"]["job"]["record"]["id"]
+            .as_str()
+            .ok_or("Missing new Job ID")?;
+        return brief(home, id).await;
+    }
+
+    let jobs = if specs.is_empty() {
+        vec![task_record.clone()]
+    } else {
+        specs
+            .iter()
+            .map(|spec| {
+                let mut parts = spec.split("::").map(str::trim);
+                let title = parts
+                    .next()
+                    .filter(|title| !title.is_empty())
+                    .ok_or("--job requires a non-empty title")?;
+                let mut criteria: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
+                if criteria.is_empty() {
+                    criteria.push(title);
+                }
+                let job = json!({"title":title,"criteria":criteria});
+                ttjcore::engine::strings(&job, "criteria", true).map_err(|error| error.message)?;
+                Ok(job)
+            })
+            .collect::<CliResult<Vec<_>>>()?
+    };
+    let mut ticket_record = json!({
+        "worker":worker,"title":title,"jobs":jobs,"paths":paths,
+        "exclusions":exclusions,"permissions":permissions,"noask":noask
+    });
+    for field in ["paths", "exclusions", "permissions"] {
+        ttjcore::engine::strings(&ticket_record, field, false).map_err(|error| error.message)?;
+    }
+    call(home, "worker.get", json!({"id":worker})).await?;
+    let task = call(
+        home,
+        "task.create",
+        json!({"actor":[worker],"parent":project,"record":task_record}),
+    )
+    .await?;
+    let task_id = task["value"]["record"]["id"]
+        .as_str()
+        .ok_or("Missing new Task ID")?;
+    ticket_record["task"] = json!(task_id);
+    let ticket = call(
+        home,
+        "ticket.create",
+        json!({"actor":[worker],"record":ticket_record}),
+    )
+    .await
+    .map_err(|error| format!("Could not create a Ticket for Task {task_id}. {error}"))?;
+    let ticket = &ticket["value"]["record"];
+    let id = ticket["jobs"][0]["id"]
+        .as_str()
+        .ok_or("Missing new Job ID")?;
+    let started = async {
+        let job = get(home, id).await?;
+        start_job(home, &job, worker).await
+    }
+    .await;
+    started.map_err(|error| {
+        let ticket_id = ticket["id"].as_str().unwrap_or_default();
+        format!("Quick-start stopped after creating Task {task_id} and Ticket {ticket_id}. {error}")
+    })
+}
+
 fn display_line(record: &Value) -> String {
     let mut parts = Vec::new();
     for names in [
@@ -200,7 +301,7 @@ pub async fn run(home: &Path, group: &str, args: &[String]) -> CliResult<()> {
             .is_none_or(|arg| matches!(arg.as_str(), "--help" | "-h"))
     {
         println!(
-            "Usage: ttjcore work <list|brief|quick-start|start|done|block|wait|handoff|finding|artifact|watch|board> [--help]"
+            "Usage: ttjcore work <list|projects|workers|brief|quick-start|start|done|block|wait|handoff|finding|artifact|watch|board> [--help]"
         );
         return Ok(());
     }
@@ -235,9 +336,10 @@ pub async fn run(home: &Path, group: &str, args: &[String]) -> CliResult<()> {
     };
     let syntax = match (group, sub) {
         ("work", "list") => Some("[--project ID] [--active] [--json]"),
+        ("work", "projects" | "workers") => Some("[--json]"),
         ("work", "brief") => Some("TICKET-OR-JOB [--path PATH ...] [--status STATUS] [--json]"),
         ("work", "quick-start") => Some(
-            "--project ID --worker ID --title TEXT --criteria TEXT [--criteria TEXT ...] [--exclusion TEXT ...] [--permission TEXT ...] [--noask] [--json]",
+            "--project ID --worker ID --title TEXT --criteria TEXT [--criteria TEXT ...] [--job TITLE[::CRITERIA...] ...] [--path PATH ...] [--exclusion TEXT ...] [--permission TEXT ...] [--noask] [--json]",
         ),
         ("work", "start") => Some("TICKET-OR-JOB --actor ID [--json]"),
         ("work", "done") => {
@@ -298,6 +400,15 @@ async fn run_command(home: &Path, group: &str, sub: &str, args: &[String]) -> Cl
             opts.copy("--project", &mut params, "project");
             (call(home, "ticket.list", params).await?, opts.has("--json"))
         }
+        ("work", "projects" | "workers") => {
+            let opts = Options::parse(args, false, &["--json"], &[], &[])?;
+            let (method, params) = if sub == "projects" {
+                ("project.list", json!({"summary":true}))
+            } else {
+                ("worker.list", json!({}))
+            };
+            (call(home, method, params).await?, opts.has("--json"))
+        }
         ("work", "brief") => {
             let opts = Options::parse(args, true, &["--json"], &["--status"], &["--path"])?;
             let mut params = json!({"id":opts.id.unwrap(),"paths":opts.all("--path")});
@@ -313,42 +424,24 @@ async fn run_command(home: &Path, group: &str, sub: &str, args: &[String]) -> Cl
                 false,
                 &["--json", "--noask"],
                 &["--project", "--worker", "--title"],
-                &["--criteria", "--exclusion", "--permission"],
+                &[
+                    "--criteria",
+                    "--job",
+                    "--path",
+                    "--exclusion",
+                    "--permission",
+                ],
             )?;
-            let worker = opts.require("--worker")?;
-            let value = call(
-                home,
-                "task.create_one_shot",
-                json!({
-                    "actor":[worker],"worker":worker,"parent":opts.require("--project")?,
-                    "record":{"title":opts.require("--title")?,"criteria":opts.all("--criteria")},
-                    "exclusions":opts.all("--exclusion"),"permissions":opts.all("--permission"),
-                    "noask":opts.has("--noask"),"start":true
-                }),
-            )
-            .await?;
-            let id = value["value"]["job"]["record"]["id"]
-                .as_str()
-                .ok_or("Missing new Job ID")?;
-            (brief(home, id).await?, opts.has("--json"))
+            (quick_start(home, &opts).await?, opts.has("--json"))
         }
         ("work", "start") => {
             let opts = Options::parse(args, true, &["--json"], &["--actor"], &[])?;
             let actor = opts.require("--actor")?;
             let current = brief(home, opts.id.unwrap()).await?;
-            let job = &current["job"];
-            let id = job["record"]["id"]
-                .as_str()
-                .ok_or("Ticket has no current Job")?;
-            call(
-                home,
-                "status.set",
-                json!({
-                    "actor":[actor],"id":id,"revision":job["revision"],"status":"doing"
-                }),
+            (
+                start_job(home, &current["job"], actor).await?,
+                opts.has("--json"),
             )
-            .await?;
-            (brief(home, id).await?, opts.has("--json"))
         }
         ("work", "done") => {
             let opts = Options::parse(
@@ -626,7 +719,15 @@ async fn run_command(home: &Path, group: &str, sub: &str, args: &[String]) -> Cl
         );
     } else if let Some(items) = result["items"].as_array() {
         for item in items {
-            println!("{}", display_line(item.get("record").unwrap_or(item)));
+            let record = item.get("record").unwrap_or(item);
+            if group == "work" && matches!(sub, "projects" | "workers") {
+                let id = record["id"].as_str().unwrap_or_default();
+                let name = record["name"].as_str().unwrap_or_default();
+                let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+                println!("{id} {name}");
+            } else {
+                println!("{}", display_line(record));
+            }
         }
     } else if let Some(standard) = result["standard"].as_array() {
         println!(

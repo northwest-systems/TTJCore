@@ -80,6 +80,7 @@ pub(super) fn job_brief(row: &record::Model) -> Value {
 
 pub(crate) fn summary_view(row: &record::Model) -> Value {
     let body = match row.kind.as_str() {
+        "project" => fields(&row.body, &["id", "name", "status", "started", "ended"]),
         "task" => fields(
             &row.body,
             &["id", "title", "status", "deadline", "artifacts"],
