@@ -1,11 +1,12 @@
 use crate::{
     Result,
+    context::{self, ContextMode},
     engine::{
         Engine, ICON_KEYS, normalize_path, optional_string, strings, summary_view, text, view,
         watch_kind,
     },
     entity::{active_task_status, history, json_text, record},
-    invalid,
+    invalid, rule,
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
@@ -13,7 +14,7 @@ use sea_orm::{
     sea_query::{Expr, ExprTrait, Query, SelectStatement, SimpleExpr},
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 use history::Column as History;
 use record::Column as Record;
@@ -1015,4 +1016,373 @@ pub(super) async fn load_registry_mutation(
     }
 
     Ok(engine)
+}
+
+fn is_terminal_status(body: &Value) -> bool {
+    matches!(body["status"].as_str(), Some("completed" | "canceled"))
+}
+
+fn has_pending_wait(engine: &Engine, job_id: &str) -> bool {
+    engine.children(job_id).iter().any(|run| {
+        run.kind == "run"
+            && !run.deleted
+            && run.body["wait"].is_object()
+            && Value::is_null(&run.body["wait"]["resolved"])
+    })
+}
+
+fn dependencies_satisfied(engine: &Engine, ticket: &record::Model) -> Result<bool> {
+    for dep_id in strings(&ticket.body, "depends", false)? {
+        let Some(dep) = engine.rows.get(&dep_id) else {
+            return Ok(false);
+        };
+        if dep.kind != "ticket" || dep.deleted || dep.body["status"] != "completed" {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn job_is_startable_todo(
+    engine: &Engine,
+    task: &record::Model,
+    ticket: &record::Model,
+    job: &record::Model,
+) -> Result<bool> {
+    if task.deleted || task.body["status"] == "paused" || is_terminal_status(&task.body) {
+        return Ok(false);
+    }
+    if ticket.deleted
+        || matches!(
+            ticket.body["status"].as_str(),
+            Some("paused" | "completed" | "canceled" | "blocked" | "waiting")
+        )
+        || ticket.flags["blocked"] == true
+        || ticket.flags["waiting"] == true
+    {
+        return Ok(false);
+    }
+    if !dependencies_satisfied(engine, ticket)? {
+        return Ok(false);
+    }
+    if job.deleted
+        || job.body["status"] != "todo"
+        || job.flags["blocked"] == true
+        || job.flags["waiting"] == true
+        || has_pending_wait(engine, &job.id)
+    {
+        return Ok(false);
+    }
+    Ok(engine
+        .current(ticket)?
+        .is_some_and(|current| current.id == job.id))
+}
+
+fn optional_actor(p: &Value) -> Result<Option<String>> {
+    match p.get("actor") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if !value.trim().is_empty() => Ok(Some(value.clone())),
+        Some(Value::Array(items)) if items.len() == 1 => match items[0].as_str() {
+            Some(value) if !value.trim().is_empty() => Ok(Some(value.to_owned())),
+            _ => Err(invalid("actor must be a non-empty worker ID")),
+        },
+        _ => Err(invalid("actor must be a non-empty worker ID")),
+    }
+}
+
+pub(super) async fn context_resume(
+    tx: &DatabaseTransaction,
+    p: &Value,
+    home: Option<&Path>,
+) -> Result<Value> {
+    Engine::allowed(p, &["id"])?;
+    let target = row(tx, &text(p, "id")?, None, false).await?;
+    let mut engine = empty_engine();
+    let (ticket, job) = match target.kind.as_str() {
+        "ticket" => {
+            load_children(
+                tx,
+                &mut engine,
+                "job",
+                std::slice::from_ref(&target.id),
+                false,
+            )
+            .await?;
+            extend(&mut engine, [target.clone()]);
+            let current = engine
+                .current(&target)?
+                .ok_or_else(|| rule("Ticket has no remaining runnable Job"))?;
+            (target, current)
+        }
+        "job" => {
+            if is_terminal_status(&target.body) {
+                return Err(rule("Job is already terminal"));
+            }
+            let ticket = row(tx, target.parent.as_deref().unwrap(), Some("ticket"), false).await?;
+            (ticket, target)
+        }
+        _ => return Err(invalid("id must identify a Ticket or Job")),
+    };
+    let brief = ticket_snapshot(tx, "ticket.brief", &json!({"id": job.id})).await?;
+    let worker = ticket.body["worker"].as_str().unwrap_or_default();
+    let task_id = ticket.parent.as_deref().unwrap_or_default();
+    let selector = context::profile_selector(home);
+    let resume_prompt =
+        context::build_resume_prompt(worker, &ticket.id, &job.id, selector.as_deref());
+    Ok(json!({
+        "worker": worker,
+        "task_id": task_id,
+        "ticket_id": ticket.id,
+        "ticket_title": ticket.body["title"],
+        "job_id": job.id,
+        "job_title": job.body["title"],
+        "resume_prompt": resume_prompt,
+        "brief_size": context::brief_size(&brief),
+    }))
+}
+
+pub(super) async fn context_transition(
+    tx: &DatabaseTransaction,
+    p: &Value,
+    home: Option<&Path>,
+) -> Result<Value> {
+    Engine::allowed(p, &["id", "actor"])?;
+    let id = text(p, "id")?;
+    let actor = optional_actor(p)?;
+    let mode = match home {
+        Some(path) => context::read_mode(path).map_err(|error| rule(error.to_string()))?,
+        None => ContextMode::Off,
+    };
+    if mode == ContextMode::Off {
+        return Ok(json!({"mode": "off", "should_propose": false}));
+    }
+    let target = row(tx, &id, None, false).await?;
+    if !matches!(target.kind.as_str(), "job" | "ticket") || target.body["status"] != "completed" {
+        return Ok(json!({"mode": mode.as_str(), "should_propose": false}));
+    }
+
+    let completed_ticket = if target.kind == "job" {
+        let ticket = row(tx, target.parent.as_deref().unwrap(), Some("ticket"), false).await?;
+        let task = row(tx, ticket.parent.as_deref().unwrap(), Some("task"), false).await?;
+        let mut engine = empty_engine();
+        extend(&mut engine, [task.clone(), ticket.clone()]);
+        let job_ids = load_children(
+            tx,
+            &mut engine,
+            "job",
+            std::slice::from_ref(&ticket.id),
+            false,
+        )
+        .await?;
+        load_children(tx, &mut engine, "run", &job_ids, false).await?;
+        load_ids(tx, &mut engine, strings(&ticket.body, "depends", false)?).await?;
+
+        if let Some(next_job) = engine.current(&ticket)? {
+            if mode != ContextMode::Job {
+                return Ok(json!({"mode": mode.as_str(), "should_propose": false}));
+            }
+            if let Some(actor_id) = actor.as_deref()
+                && ticket.body["worker"].as_str() != Some(actor_id)
+            {
+                return Ok(json!({"mode": mode.as_str(), "should_propose": false}));
+            }
+            if !job_is_startable_todo(&engine, &task, &ticket, &next_job)? {
+                return Ok(json!({"mode": mode.as_str(), "should_propose": false}));
+            }
+            let brief = ticket_snapshot(tx, "ticket.brief", &json!({"id": next_job.id})).await?;
+            let worker = ticket.body["worker"].as_str().unwrap_or_default();
+            let selector = context::profile_selector(home);
+            let resume_prompt = context::build_resume_prompt(
+                worker,
+                &ticket.id,
+                &next_job.id,
+                selector.as_deref(),
+            );
+            return Ok(json!({
+                "mode": mode.as_str(),
+                "should_propose": true,
+                "boundary": "job",
+                "dedupe_key": format!("job:{}:rev:{}", target.id, target.revision),
+                "completed": {
+                    "kind": "job",
+                    "id": target.id,
+                    "title": target.body["title"],
+                    "ticket_id": ticket.id,
+                    "ticket_title": ticket.body["title"],
+                },
+                "selection": "unique",
+                "next": {
+                    "kind": "job",
+                    "worker": worker,
+                    "task_id": task.id,
+                    "ticket_id": ticket.id,
+                    "ticket_title": ticket.body["title"],
+                    "job_id": next_job.id,
+                    "job_title": next_job.body["title"],
+                    "resume_prompt": resume_prompt,
+                    "brief_size": context::brief_size(&brief),
+                },
+                "candidates": [],
+            }));
+        }
+        if ticket.body["status"] != "completed" {
+            return Ok(json!({"mode": mode.as_str(), "should_propose": false}));
+        }
+        ticket
+    } else {
+        target
+    };
+
+    let completed_task = row(
+        tx,
+        completed_ticket.parent.as_deref().unwrap(),
+        Some("task"),
+        false,
+    )
+    .await?;
+    let project_id = completed_task.parent.as_deref().unwrap();
+
+    let mut engine = empty_engine();
+    let tasks = children("task", project_id)
+        .order_by_asc(Record::Id)
+        .all(tx)
+        .await?;
+    let task_ids: Vec<_> = tasks.iter().map(|t| t.id.clone()).collect();
+    extend(&mut engine, tasks);
+    let ticket_ids = load_children(tx, &mut engine, "ticket", &task_ids, false).await?;
+    let job_ids = load_children(tx, &mut engine, "job", &ticket_ids, false).await?;
+    load_children(tx, &mut engine, "run", &job_ids, false).await?;
+
+    let mut dep_ids = Vec::new();
+    for ticket_id in &ticket_ids {
+        if let Some(ticket) = engine.rows.get(ticket_id) {
+            dep_ids.extend(strings(&ticket.body, "depends", false)?);
+        }
+    }
+    load_ids(tx, &mut engine, dep_ids).await?;
+
+    let mut tier1 = Vec::new();
+    let mut tier2 = Vec::new();
+    let mut tier3 = Vec::new();
+
+    for ticket_id in &ticket_ids {
+        if ticket_id == &completed_ticket.id {
+            continue;
+        }
+        let Some(cand) = engine.rows.get(ticket_id).cloned() else {
+            continue;
+        };
+        if cand.deleted || cand.body["status"] != "todo" {
+            continue;
+        }
+        if let Some(actor_id) = actor.as_deref()
+            && cand.body["worker"].as_str() != Some(actor_id)
+        {
+            continue;
+        }
+        let Some(parent_task_id) = cand.parent.as_deref() else {
+            continue;
+        };
+        let Some(parent_task) = engine.rows.get(parent_task_id).cloned() else {
+            continue;
+        };
+        let Some(first_job) = engine.current(&cand)? else {
+            continue;
+        };
+        if !job_is_startable_todo(&engine, &parent_task, &cand, &first_job)? {
+            continue;
+        }
+        let depends = strings(&cand.body, "depends", false)?;
+        let item = (cand, first_job);
+        if depends.iter().any(|dep| dep == &completed_ticket.id) {
+            tier1.push(item);
+        } else if item.0.parent == completed_ticket.parent {
+            tier2.push(item);
+        } else {
+            tier3.push(item);
+        }
+    }
+
+    let mut chosen = if !tier1.is_empty() {
+        tier1
+    } else if !tier2.is_empty() {
+        tier2
+    } else {
+        tier3
+    };
+    chosen.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+
+    if chosen.is_empty() {
+        return Ok(json!({"mode": mode.as_str(), "should_propose": false}));
+    }
+
+    let dedupe_key = format!(
+        "ticket:{}:rev:{}",
+        completed_ticket.id, completed_ticket.revision
+    );
+    let completed = json!({
+        "kind": "ticket",
+        "id": completed_ticket.id,
+        "title": completed_ticket.body["title"],
+        "ticket_id": completed_ticket.id,
+        "ticket_title": completed_ticket.body["title"],
+    });
+
+    if chosen.len() == 1 {
+        let (next_ticket, next_job) = &chosen[0];
+        let brief = ticket_snapshot(tx, "ticket.brief", &json!({"id": next_job.id})).await?;
+        let worker = next_ticket.body["worker"].as_str().unwrap_or_default();
+        let selector = context::profile_selector(home);
+        let resume_prompt = context::build_resume_prompt(
+            worker,
+            &next_ticket.id,
+            &next_job.id,
+            selector.as_deref(),
+        );
+        return Ok(json!({
+            "mode": mode.as_str(),
+            "should_propose": true,
+            "boundary": "ticket",
+            "dedupe_key": dedupe_key,
+            "completed": completed,
+            "selection": "unique",
+            "next": {
+                "kind": "ticket",
+                "worker": worker,
+                "task_id": next_ticket.parent,
+                "ticket_id": next_ticket.id,
+                "ticket_title": next_ticket.body["title"],
+                "job_id": next_job.id,
+                "job_title": next_job.body["title"],
+                "resume_prompt": resume_prompt,
+                "brief_size": context::brief_size(&brief),
+            },
+            "candidates": [],
+        }));
+    }
+
+    let candidates: Vec<_> = chosen
+        .iter()
+        .map(|(next_ticket, next_job)| {
+            json!({
+                "worker": next_ticket.body["worker"],
+                "task_id": next_ticket.parent,
+                "ticket_id": next_ticket.id,
+                "ticket_title": next_ticket.body["title"],
+                "job_id": next_job.id,
+                "job_title": next_job.body["title"],
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "mode": mode.as_str(),
+        "should_propose": true,
+        "boundary": "ticket",
+        "dedupe_key": dedupe_key,
+        "completed": completed,
+        "selection": "ambiguous",
+        "next": Value::Null,
+        "candidates": candidates,
+    }))
 }

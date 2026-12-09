@@ -1,10 +1,14 @@
 use crate::{PROTOCOL_VERSION, store::Store, supported_protocol};
 use serde_json::{Value, json};
+use std::path::Path;
 
 fn failure(protocol: &str, id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","protocol":protocol,"id":id,"error":{"code":code,"message":message}})
 }
 pub async fn dispatch(store: &Store, wire: &str) -> Option<Value> {
+    dispatch_with_home(store, None, wire).await
+}
+pub async fn dispatch_with_home(store: &Store, home: Option<&Path>, wire: &str) -> Option<Value> {
     let request: Value = match serde_json::from_str(wire) {
         Ok(v) => v,
         Err(_) => {
@@ -50,9 +54,10 @@ pub async fn dispatch(store: &Store, wire: &str) -> Option<Value> {
         let notification = request.get("id").is_none();
         let response = if let Some(version) = version {
             match store
-                .call(
+                .call_with_home(
                     request["method"].as_str().unwrap(),
                     request.get("params").cloned().unwrap_or(json!({})),
+                    home,
                 )
                 .await
             {
