@@ -15,8 +15,14 @@ struct TempProfile(PathBuf);
 
 impl TempProfile {
     fn new(label: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("ttjcore-ctx-{label}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        // macOS temporary directories can exceed the Unix socket path limit.
+        #[cfg(unix)]
+        let root = PathBuf::from("/tmp");
+        #[cfg(windows)]
+        let root = std::env::temp_dir();
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..12];
+        let dir = root.join(format!("ttj-ctx-{label}-{short}"));
+        ipc::prepare_home(&dir).unwrap();
         Self(dir)
     }
 
@@ -192,7 +198,7 @@ fn context_mode_cli_persists_without_touching_config_and_rejects_invalid() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_and_cli_share_mode_without_restart_and_do_not_mutate_records() {
     let profile = TempProfile::new("rpc-sync");
     let (store, handle) = start_server(profile.path()).await;
