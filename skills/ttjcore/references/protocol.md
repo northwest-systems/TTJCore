@@ -84,3 +84,30 @@ is an Artifact ID or a new record with `title`, `kind`, `uri`, and `summary`.
   changes. [Progress guide](../../../docs/progress-notifications.md)
 - `task.purge` takes `id` and `revision` for a terminal Task. Project
   Knowledge, Artifacts, and Findings survive the purge.
+
+## Context isolation mode (optional)
+
+Core stores an optional per-profile `context_mode` in `preferences.json` (`off`
+by default; no TTJ record fields or restart required):
+
+- `off`: default behavior; no session transition suggestions or extra output.
+- `ticket`: suggests switching to a new LLM session when a Ticket completes and
+  a runnable next Ticket exists.
+- `job`: suggests switching on both Ticket completion and same-Ticket Job completion.
+
+Commands and RPCs:
+
+- `ttjcore work context-mode [off|ticket|job] [--json]`: inspect or change the
+  active profile's mode without restarting Core.
+- `context.get` / `context.set` (`context_mode`): JSON-RPC equivalents sharing
+  the same profile preference file.
+- `context.transition` (`id`, optional `actor`): read-only transition check
+  returning `should_propose`, `boundary`, `dedupe_key`, `selection` (`unique` or
+  `ambiguous`), `next` (with `resume_prompt` and `brief_size`), or `candidates`.
+- `context.resume` (`id`): generates a compact resume prompt (`Worker`, `Ticket`,
+  `Job`, `ttjcore work brief <job-id>`) and `brief_size` (`chars`, `bytes`) for a
+  Ticket or Job without embedding Project dumps, full Knowledge, or run history.
+
+Session separation is advisory only: `work done` emits a suggestion only when
+enabled and a runnable next target exists, respects user choice to continue in
+the current session, and never closes or clears sessions automatically.

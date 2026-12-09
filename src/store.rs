@@ -1,5 +1,6 @@
 use crate::{
     PROTOCOL_VERSION, Result, conflict,
+    context::{self, ContextMode},
     engine::{Engine, history_summary, history_view, strings, text, view},
     entity::{history, meta, operation, record},
     invalid, rule, supported_protocol,
@@ -12,7 +13,10 @@ use sea_orm::{
     sea_query::{Expr, OnConflict},
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 mod reads;
@@ -20,10 +24,16 @@ mod reads;
 pub struct Store {
     pub db: DatabaseConnection,
     changes: tokio::sync::broadcast::Sender<i64>,
+    home: Option<PathBuf>,
 }
 impl Store {
     pub async fn connect(url: &str, initialize: bool) -> Result<Self> {
         Self::open(url, initialize, false).await
+    }
+
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home);
+        self
     }
 
     pub(crate) async fn open(url: &str, initialize: bool, migrating: bool) -> Result<Self> {
@@ -66,11 +76,57 @@ impl Store {
             return Err(rule("Unsupported database protocol"));
         }
         let (changes, _) = tokio::sync::broadcast::channel(64);
-        Ok(Self { db, changes })
+        Ok(Self {
+            db,
+            changes,
+            home: None,
+        })
     }
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.call_with_home(method, params, self.home.as_deref())
+            .await
+    }
+    pub async fn call_with_home(
+        &self,
+        method: &str,
+        params: Value,
+        home: Option<&Path>,
+    ) -> Result<Value> {
+        let effective_home = home.or(self.home.as_deref());
         if !params.is_object() {
             return Err(invalid("params must be an object"));
+        }
+        if method == "context.get" {
+            Engine::allowed(&params, &[])?;
+            let mode = match effective_home {
+                Some(path) => context::read_mode(path).map_err(|error| rule(error.to_string()))?,
+                None => ContextMode::Off,
+            };
+            return Ok(json!({"context_mode": mode.as_str()}));
+        }
+        if method == "context.set" {
+            Engine::allowed(&params, &["context_mode", "actor", "operation"])?;
+            let raw = text(&params, "context_mode")?;
+            let mode = ContextMode::parse(&raw).map_err(invalid)?;
+            let path = effective_home
+                .ok_or_else(|| rule("Core profile home is required to update context_mode"))?;
+            context::write_mode(path, mode).map_err(|error| rule(error.to_string()))?;
+            return Ok(json!({"context_mode": mode.as_str()}));
+        }
+        if method == "context.transition" || method == "context.resume" {
+            let isolation = if self.db.get_database_backend() == sea_orm::DbBackend::Postgres {
+                Some(sea_orm::IsolationLevel::RepeatableRead)
+            } else {
+                None
+            };
+            let tx = self.db.begin_with_config(isolation, None).await?;
+            let result = if method == "context.transition" {
+                reads::context_transition(&tx, &params, effective_home).await?
+            } else {
+                reads::context_resume(&tx, &params, effective_home).await?
+            };
+            tx.commit().await?;
+            return Ok(result);
         }
         if method == "events.list" || method == "events.wait" {
             return self.events(method, &params).await;
@@ -525,6 +581,10 @@ pub fn discover() -> Value {
         json!({"name":"handoff.clear","mutates":true,"required":["actor","id","revision"]}),
         json!({"name":"run.start","mutates":true,"required":["actor","job","revision"],"optional":["id","retry"]}),
         json!({"name":"run.finish","mutates":true,"required":["actor","id","revision","result"]}),
+        json!({"name":"context.get","mutates":false,"required":[],"description":"Read the profile context isolation mode (off, ticket, or job)"}),
+        json!({"name":"context.set","mutates":true,"required":["context_mode"],"description":"Persist the profile context isolation mode without restarting Core"}),
+        json!({"name":"context.transition","mutates":false,"required":["id"],"optional":["actor"],"description":"Evaluate optional session transition proposal for a completed Job or Ticket"}),
+        json!({"name":"context.resume","mutates":false,"required":["id"],"description":"Generate a compact resume prompt and Brief size for a Ticket or Job"}),
     ]);
     json!({"methods":methods,
         "record_fields":{

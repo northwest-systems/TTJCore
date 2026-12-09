@@ -1,6 +1,10 @@
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
-use ttjcore::{PROTOCOL_VERSION, ipc};
+use ttjcore::{
+    PROTOCOL_VERSION,
+    context::{self, ContextMode},
+    ipc,
+};
 
 type CliResult<T> = Result<T, String>;
 
@@ -215,83 +219,11 @@ async fn quick_start(home: &Path, opts: &Options<'_>) -> CliResult<Value> {
 }
 
 fn display_line(record: &Value) -> String {
-    let mut parts = Vec::new();
-    for names in [
-        &["id", "key"][..],
-        &["status"],
-        &["title", "summary", "label", "target"],
-        &["kind"],
-        &["url"],
-    ] {
-        if let Some(value) = names.iter().find_map(|key| record[*key].as_str()) {
-            parts.push(value);
-        }
-    }
-    parts.join(" ")
+    context::display_line(record)
 }
 
 fn show_brief(brief: &Value) {
-    let task = &brief["task"]["record"];
-    let ticket = &brief["ticket"]["record"];
-    let job = &brief["job"]["record"];
-    println!("project {}", brief["project"].as_str().unwrap_or_default());
-    for (label, row) in [
-        ("task", task),
-        ("ticket", ticket),
-        ("job", job),
-        ("run", &brief["run"]["record"]),
-    ] {
-        if !row.is_null() {
-            println!("{label} {}", display_line(row));
-        }
-    }
-    for (label, data) in [
-        ("task criteria", &task["criteria"]),
-        ("job criteria", &job["criteria"]),
-        ("exclusion", &ticket["exclusions"]),
-        ("permission", &ticket["permissions"]),
-        ("context", &brief["context"]),
-    ] {
-        for line in data
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            println!("{label} {line}");
-        }
-    }
-    if ticket["noask"] == true {
-        println!("noask");
-    }
-    for (label, field) in [
-        ("instructions", &job["instructions"]),
-        ("result", &job["result"]),
-        ("resume", &job["resume"]),
-        ("block", &job["block"]),
-        ("ticket block", &ticket["block"]),
-        ("run result", &brief["run"]["record"]["result"]),
-    ] {
-        if let Some(text) = field.as_str() {
-            println!("{label} {text}");
-        }
-    }
-    for (label, ids) in [
-        ("artifact", &task["artifacts"]),
-        ("evidence", &job["evidence"]),
-    ] {
-        for id in ids
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            println!("{label} {id}");
-        }
-    }
-    for finding in brief["findings"].as_array().into_iter().flatten() {
-        println!("finding {}", display_line(finding));
-    }
+    println!("{}", context::format_brief(brief));
 }
 
 pub async fn run(home: &Path, group: &str, args: &[String]) -> CliResult<()> {
@@ -301,7 +233,7 @@ pub async fn run(home: &Path, group: &str, args: &[String]) -> CliResult<()> {
             .is_none_or(|arg| matches!(arg.as_str(), "--help" | "-h"))
     {
         println!(
-            "Usage: ttjcore work <list|projects|workers|brief|quick-start|start|done|block|wait|handoff|finding|artifact|watch|board> [--help]"
+            "Usage: ttjcore work <list|projects|workers|brief|quick-start|start|done|block|wait|handoff|finding|artifact|watch|board|context-mode> [--help]"
         );
         return Ok(());
     }
@@ -349,6 +281,7 @@ pub async fn run(home: &Path, group: &str, args: &[String]) -> CliResult<()> {
             "TICKET-OR-JOB --actor ID (--kind | --category | --block) KIND --reason TEXT [--resume TEXT] [--json]",
         ),
         ("work", "board") => Some("PROJECT [--json]"),
+        ("work", "context-mode") => Some("[off|ticket|job] [--json]"),
         ("work", "wait") => Some(
             "RUN --actor ID [--target VALUE] [--condition TEXT] [--since TIME] [--timeout TIME] [--resolved TIME] [--watch JSON] [--json]",
         ),
@@ -443,6 +376,33 @@ async fn run_command(home: &Path, group: &str, sub: &str, args: &[String]) -> Cl
                 opts.has("--json"),
             )
         }
+        ("work", "context-mode") => {
+            let mut mode_arg: Option<&str> = None;
+            let mut json_flag = false;
+            for raw in args {
+                match raw.as_str() {
+                    "--json" if !json_flag => json_flag = true,
+                    "--json" => return Err("Repeated option --json".into()),
+                    other if other.starts_with('-') => {
+                        return Err(format!("Unknown option {other}"));
+                    }
+                    other if mode_arg.is_none() => mode_arg = Some(other),
+                    _ => return Err("Specify at most one context_mode (off, ticket, or job)".into()),
+                }
+            }
+            let mode = if let Some(raw) = mode_arg {
+                let parsed = ContextMode::parse(raw)?;
+                context::write_mode(home, parsed).map_err(|error| error.to_string())?
+            } else {
+                context::read_mode(home).map_err(|error| error.to_string())?
+            };
+            if json_flag {
+                println!("{}", json!({"context_mode": mode.as_str()}));
+            } else {
+                println!("{mode}");
+            }
+            return Ok(());
+        }
         ("work", "done") => {
             let opts = Options::parse(
                 args,
@@ -483,10 +443,36 @@ async fn run_command(home: &Path, group: &str, sub: &str, args: &[String]) -> Cl
                         .collect::<Vec<_>>()
                 );
             }
-            (
-                call(home, "status.set", params).await?["value"].clone(),
-                opts.has("--json"),
-            )
+            let mut value = call(home, "status.set", params).await?["value"].clone();
+            let mode = context::read_mode(home).unwrap_or(ContextMode::Off);
+            let transition = if mode != ContextMode::Off {
+                call(
+                    home,
+                    "context.transition",
+                    json!({"id": id, "actor": actor}),
+                )
+                .await
+                .ok()
+                .filter(|item| item["should_propose"] == true)
+            } else {
+                None
+            };
+            if opts.has("--json") {
+                if let Some(transition) = transition
+                    && let Some(obj) = value.as_object_mut()
+                {
+                    obj.insert("context_transition".to_owned(), transition);
+                }
+                println!("{value}");
+            } else {
+                println!("{}", display_line(value.get("record").unwrap_or(&value)));
+                if let Some(transition) = transition
+                    && let Some(notice) = context::format_transition_notice(&transition)
+                {
+                    println!("\n{notice}");
+                }
+            }
+            return Ok(());
         }
         ("work", "block") => {
             let opts = Options::parse(

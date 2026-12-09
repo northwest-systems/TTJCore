@@ -3,11 +3,10 @@ name: ttjcore
 description: Execute scoped TTJ 2.0.0 work, resume assigned Jobs, and record results in TTJCore.
 ---
 
-Use the active profile and assigned Worker ID. Read the existing Ticket or Job
-with `ttjcore work brief <ticket-or-job>`. Follow its criteria, paths,
-permissions, and exclusions. Start the current Job with
-`ttjcore work start <ticket-or-job> --actor <worker>`.
-Look up IDs with `ttjcore work projects` and `ttjcore work workers`. Avoid dumping raw `ttjcore call project.list`.
+Use the active profile and assigned Worker ID. Read the Ticket or Job with
+`ttjcore work brief <id>` and follow its criteria, paths, permissions, and
+exclusions. Start the current Job with `ttjcore work start <id> --actor <worker>`.
+Look up IDs with `ttjcore work projects` and `ttjcore work workers` instead of `project.list`.
 
 For approved work without a Ticket, use
 `ttjcore work quick-start --project <project> --worker <worker> --title "<title>" --criteria "<check>"`.
@@ -20,11 +19,11 @@ ttjcore work quick-start --project <project> --worker <worker> --title "Update p
 Repeat `--criteria`, `--path`, `--exclusion`, or `--permission` as needed.
 Use `--job "Title::check one::check two"` for multiple criteria on one Job.
 
-Verify the criteria before running
-`ttjcore work done <job> --actor <worker> --result "<verdict and summary>" --artifact "<uri-or-id>"`.
-Repeat `--artifact` to record evidence. Core stores Artifact records on the
-Project and references their IDs in `Job.evidence`. Task completion requires
-all Tickets to be terminal and the Task criteria to be verified.
+Verify criteria before `ttjcore work done <job> --actor <worker> --result "<summary>" --artifact "<uri-or-id>"`
+(repeat `--artifact`; Core links Artifact IDs in `Job.evidence`). Task completion
+needs all Tickets terminal and Task criteria verified.
+If `work done` prints a session transition suggestion, offer the user to switch
+to a new session with that prompt or continue here; never poll `context-mode` or auto-end sessions.
 
 Use `ttjcore work block <id> --actor <worker> --category <category> --reason "<reason>"`.
 The categories are `ambiguity`, `defect`, `dependency`, and `external`.

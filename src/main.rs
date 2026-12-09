@@ -21,6 +21,7 @@ Usage:
   ttjcore work start TICKET-OR-JOB --actor ID
   ttjcore work done JOB --actor ID --result TEXT [--artifact URI ...] [--complete-task]
   ttjcore work block ID --actor ID --category KIND --reason TEXT
+  ttjcore work context-mode [off|ticket|job] [--json]
   ttjcore work wait|handoff|finding|artifact|watch|board --help
   ttjcore finding report --project ID --actor ID --kind issue|proposal --summary TEXT [--path PATH ...] [--detail TEXT] [--ticket ID]
   ttjcore finding list --project ID [--status STATUS]

@@ -166,15 +166,16 @@ pub(crate) async fn serve_with_settings(
     publish(&home, &info)?;
     eprintln!("TTJCore local IPC is ready");
     let shutdown = Arc::new(tokio::sync::Notify::new());
+    let home = Arc::new(home);
     loop {
         tokio::select! {
             _=tokio::signal::ctrl_c()=>return Ok(()),
             _=shutdown.notified()=>return Ok(()),
             accepted=listener.accept()=>{
                 let stream=accepted?;
-                let store=Arc::clone(&store);let token=info.token.clone();let shutdown=Arc::clone(&shutdown);
+                let store=Arc::clone(&store);let home=Arc::clone(&home);let token=info.token.clone();let shutdown=Arc::clone(&shutdown);
                 tokio::spawn(async move {
-                    if handle(stream,store,&token,shutdown).await.is_err() {
+                    if handle(stream,store,&home,&token,shutdown).await.is_err() {
                         // A disconnected client must not terminate the shared Core.
                     }
                 });
@@ -185,6 +186,7 @@ pub(crate) async fn serve_with_settings(
 async fn handle(
     stream: Stream,
     store: Arc<Store>,
+    home: &Path,
     token: &str,
     shutdown: Arc<tokio::sync::Notify>,
 ) -> io::Result<()> {
@@ -231,7 +233,7 @@ async fn handle(
                         continue;
                     }
                 }
-                if let Some(response)=rpc::dispatch(&store,&line).await {send(&mut writer,&response).await?;}
+                if let Some(response)=rpc::dispatch_with_home(&store,Some(home),&line).await {send(&mut writer,&response).await?;}
             }
             received=receiver.recv(), if subscription.is_some()=>{
                 if matches!(received,Err(tokio::sync::broadcast::error::RecvError::Closed)) {return Ok(());}

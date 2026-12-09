@@ -23,6 +23,25 @@ pub fn installed(name: &str) -> io::Result<PathBuf> {
     Ok(directory.join("profiles").join(name))
 }
 
+pub fn installed_name(home: &Path) -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let profiles_dir = absolute(&exe.parent()?.join("profiles")).ok()?;
+    let resolved = absolute(home).ok()?;
+    if resolved.parent() != Some(profiles_dir.as_path()) {
+        return None;
+    }
+    let name = resolved.file_name()?.to_str()?;
+    if !name.is_empty()
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+    {
+        Some(name.to_owned())
+    } else {
+        None
+    }
+}
+
 pub(crate) fn absolute(home: &Path) -> io::Result<PathBuf> {
     match home.canonicalize() {
         Ok(path) => {
